@@ -13,7 +13,7 @@ export default function ProtectedRoute() {
 		);
 	}
 
-	if (!user && !tokenStorage.getAccess()) {
+	if (!user) {
 		return <Navigate to="/register" replace />;
 	}
 

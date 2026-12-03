@@ -255,7 +255,6 @@ export default function CreateRequest() {
 											className="w-full h-[68px] rounded-[15px] bg-[#F9F9F9]/50 px-5 flex items-center justify-between"
 										>
 											<span className={`text-[26px] ${sportLimits ? "text-black" : "text-black/40"}`}>
-												{/* 🔑 Используем вычисленное имя */}
 												{selectedSportName} 
 											</span>
 											<span className="text-black/50 text-xl">▼</span>

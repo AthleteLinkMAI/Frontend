@@ -44,7 +44,6 @@ interface RegisterPayload {
 function calcAge(birthdate: string | null | undefined): number {
 	if (!birthdate) return 0;
 
-	// Ожидаем "YYYY-MM-DD" (или ISO). Берём только дату.
 	const [y, m, d] = birthdate.slice(0, 10).split("-").map(Number);
 	if (!y || !m || !d) return 0;
 
@@ -93,7 +92,7 @@ export function useAuth() {
 		queryKey: ["auth-user"],
 		queryFn: fetchMe,
 		retry: false,
-		staleTime: 1000 * 60 * 5,
+		enabled: !!tokenStorage.getAccess(),
 	});
 
 	//Выход при 401
@@ -101,7 +100,6 @@ export function useAuth() {
 		const onLogout = () => {
 			tokenStorage.clear();
 			queryClient.setQueryData(["auth-user"], null);
-			navigate("/login", {replace: true});
 		};
 		window.addEventListener("auth:logout", onLogout);
 		return () => window.removeEventListener("auth:logout", onLogout);

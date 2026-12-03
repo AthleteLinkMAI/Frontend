@@ -1,10 +1,5 @@
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import type { ReactNode } from "react";
-import { useAuth } from "@/hooks/useAuth";
-
-/* ------------------------------------------------------------------ */
-/*  Типы                                                                */
-/* ------------------------------------------------------------------ */
 
 type Page = "profile" | "stats" | "requests" | "settings" | "authors";
 
@@ -14,15 +9,10 @@ interface SidebarNavProps {
 
 interface NavItem {
 	key: Page;
-	path: string;      // относительный сегмент, добавляется к baseUrl
+	path: string;
 	icon: ReactNode;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Иконки                                                              */
-/* ------------------------------------------------------------------ */
-
-// Общие пропсы для иконок, у которых viewBox 0 0 21 22
 const svgProps = (active: boolean) => ({
 	className: `w-[21px] h-[22px] ${active ? "relative z-10" : "opacity-50"}`,
 	viewBox: "0 0 21 22",
@@ -140,14 +130,6 @@ const AuthorsIcon = () => (
 		/>
 	</>
 );
-
-/* ------------------------------------------------------------------ */
-/*  Описание навигации                                                  */
-/* ------------------------------------------------------------------ */
-
-/* ------------------------------------------------------------------ */
-/*  Компонент                                                           */
-/* ------------------------------------------------------------------ */
 
 export default function SidebarNav({ activePage }: SidebarNavProps) {
 	const navigate = useNavigate();

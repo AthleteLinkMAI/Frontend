@@ -13,6 +13,9 @@ import {
 import { useUserNames } from "@/hooks/useUserNames";
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
+import { CornerWidgets } from "@/components/CornerWidgets";
+import { MessageWidget } from "@/components/widgets/MessageWidget";
+import { ReportWidget } from "@/components/widgets/ReportWidget";
 
 /* ------------------------------------------------------------------ */
 /*  Модалка ввода результата раунда                                    */
@@ -153,10 +156,6 @@ const RoundModal: React.FC<RoundModalProps> = ({
 		</div>
 	);
 };
-
-/* ------------------------------------------------------------------ */
-/*  Блок результата игры (Game Service)                               */
-/* ------------------------------------------------------------------ */
 
 const outcomeColor = (outcome: PlayerResultDto["outcome"]) =>
 	outcome === "WIN"
@@ -313,6 +312,11 @@ export default function RequestData() {
 			setActionError(null);
 			try {
 				await api.post(`requests/${id}/${endpoint}`, body ?? undefined);
+				if (endpoint === "complete") {
+					await new Promise((resolve) =>
+						setTimeout(resolve, 4000),
+					);
+				}
 
 				if (endpoint === "cancel") {
 					navigate("/requests");
@@ -843,6 +847,27 @@ export default function RequestData() {
 				onSubmit={handleRecordRound}
 				isSubmitting={roundSubmitting}
 			/>
+
+			{!isLoading && requestData && (
+				<CornerWidgets>
+					{/* Сообщение в заявку — доступно участникам и организатору */}
+					{(isOrganizer || isParticipant) && (
+						<MessageWidget
+							targetId={requestData.id}
+							mode="activity-request"
+							label="Написать в заявку"
+						/>
+					)}
+
+					{/* Жалоба на организатора — если это не сам текущий пользователь */}
+					{!isOrganizer && requestData.organizerId && (
+						<ReportWidget
+							responderId={requestData.organizerId}
+							activityRequestId={requestData.id}
+						/>
+					)}
+				</CornerWidgets>
+			)}
 		</div>
 	);
 }
