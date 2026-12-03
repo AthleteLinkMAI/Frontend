@@ -92,6 +92,7 @@ export function useAuth() {
 		queryKey: ["auth-user"],
 		queryFn: fetchMe,
 		retry: false,
+		enabled: !!tokenStorage.getAccess(),
 	});
 
 	//Выход при 401
@@ -99,7 +100,6 @@ export function useAuth() {
 		const onLogout = () => {
 			tokenStorage.clear();
 			queryClient.setQueryData(["auth-user"], null);
-			navigate("/login", {replace: true});
 		};
 		window.addEventListener("auth:logout", onLogout);
 		return () => window.removeEventListener("auth:logout", onLogout);
