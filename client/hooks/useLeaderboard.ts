@@ -30,7 +30,8 @@ export function useLeaderboard(sportId: string | null) {
 		queryKey: ["leaderboard", sportId],
 		queryFn: async ({ pageParam }) => {
 			const res = await api.get<LeaderboardEntryDto[]>(
-				`leaderboards/${sportId}/${pageParam}/${PAGE_SIZE}`
+				// ID спорта — его название (например, «Настольный теннис»)
+				`leaderboards/${encodeURIComponent(sportId!)}/${pageParam}/${PAGE_SIZE}`
 			);
 			return Array.isArray(res) ? res : [];
 		},

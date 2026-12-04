@@ -49,7 +49,7 @@ export interface RoundResultDetailsDto {
 	id: string;
 	activityRequestId: string;
 	roundNumber: number;
-	sportId: number;
+	sportId: string;
 	status: GameResultStatus;
 	createdAt: string;
 	players: PlayerResultDto[];
@@ -68,19 +68,60 @@ export function useRequestDetail(id: string) {
 	})
 }
 
+export interface VoteDto {
+	id: string;
+	activityRequestId: string;
+	roundNumber: number;
+	// userId проголосовавшего (имя берём из profile-service вместе с участниками)
+	voterId: string;
+	is_agreed: boolean;
+}
+
+function sortRounds(data: RoundResultDetailsDto[] | null): RoundResultDetailsDto[] {
+	if (!data) return [];
+	return data
+		.slice()
+		.sort((a, b) => a.roundNumber - b.roundNumber)
+		.map((r) => ({ ...r, players: r.players ?? [] }));
+}
+
+// Раунды идущей игры; 404 — организатор ещё не внёс ни одного результата
+export function useRoundResults(id: string | undefined, enabled: boolean) {
+	return useQuery({
+		queryKey: ["request", id, "rounds"],
+		queryFn: async (): Promise<RoundResultDetailsDto[]> => {
+			try {
+				return sortRounds(
+					await api.get<RoundResultDetailsDto[] | null>(`results/by-request/${id}`)
+				);
+			} catch (err) {
+				if (err instanceof ApiError && err.status === 404) return [];
+				throw err;
+			}
+		},
+		enabled: !!id && enabled,
+		refetchInterval: 10_000,
+	});
+}
+
+// Голоса по раундам; game-service отдаёт их только участникам заявки
+export function useRoundVotes(id: string | undefined, enabled: boolean) {
+	return useQuery({
+		queryKey: ["request", id, "votes"],
+		queryFn: () => api.get<VoteDto[]>(`voting/${id}`),
+		enabled: !!id && enabled,
+		refetchInterval: 10_000,
+		retry: false,
+	});
+}
+
 export function useGameResult(id: string | undefined, enabled: boolean) {
 	return useQuery({
 		queryKey: ["request", id, "result"],
-		queryFn: async (): Promise<RoundResultDetailsDto[]> => {
-			const data = await api.get<RoundResultDetailsDto[] | null>(
-				`results/by-request/${id}`
-			);
-			if (!data) return [];
-			return data
-				.slice()
-				.sort((a, b) => a.roundNumber - b.roundNumber)
-				.map((r) => ({ ...r, players: r.players ?? [] }));
-		},
+		queryFn: async (): Promise<RoundResultDetailsDto[]> =>
+			sortRounds(
+				await api.get<RoundResultDetailsDto[] | null>(`results/by-request/${id}`)
+			),
 		enabled: !!id && enabled,
 		staleTime: 30_000,
 		retry: (failureCount, error) => {

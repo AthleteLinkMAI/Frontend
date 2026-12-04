@@ -6,10 +6,13 @@ import { api, ApiError } from "@/lib/apiClient";
 import {
 	useRequestDetail,
 	useGameResult,
+	useRoundResults,
+	useRoundVotes,
 	type Participant,
+	type VoteDto,
 	RoundResultDetailsDto,
-	PlayerResultDto,
 } from "@/hooks/useRequestDetail";
+import { outcomeColor, outcomeLabel } from "@/lib/gameResults";
 import { useUserNames } from "@/hooks/useUserNames";
 import { useAuth } from "@/hooks/useAuth";
 import { useQueryClient } from "@tanstack/react-query";
@@ -24,6 +27,7 @@ import { ReportWidget } from "@/components/widgets/ReportWidget";
 interface RoundModalProps {
 	isOpen: boolean;
 	roundNumber: number;
+	totalRounds: number;
 	participants: Participant[];
 	usernames: Record<string, string>;
 	onClose: () => void;
@@ -34,6 +38,7 @@ interface RoundModalProps {
 const RoundModal: React.FC<RoundModalProps> = ({
 	isOpen,
 	roundNumber,
+	totalRounds,
 	participants,
 	usernames,
 	onClose,
@@ -75,8 +80,7 @@ const RoundModal: React.FC<RoundModalProps> = ({
 		<div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
 			<div className="bg-[#2a2a2a] p-8 rounded-[25px] w-full max-w-lg border border-white/20 shadow-2xl">
 				<h2 className="text-white text-3xl font-light mb-2">
-					{/* Раунд {roundNumber} */}
-					Результат
+					{totalRounds > 1 ? `Результат раунда ${roundNumber}` : "Результат"}
 				</h2>
 				<p className="text-white/60 text-sm mb-6">
 					Отметьте победителей и проигравших. Группы должны быть
@@ -157,16 +161,6 @@ const RoundModal: React.FC<RoundModalProps> = ({
 	);
 };
 
-const outcomeColor = (outcome: PlayerResultDto["outcome"]) =>
-	outcome === "WIN"
-		? "text-green-400"
-		: outcome === "LOSS"
-			? "text-red-400"
-			: "text-white/70";
-
-const outcomeLabel = (outcome: PlayerResultDto["outcome"]) =>
-	outcome === "WIN" ? "Победа" : outcome === "LOSS" ? "Поражение" : "Ничья";
-
 const statusLabel = (status: RoundResultDetailsDto["status"]) =>
 	status === "CONFIRMED"
 		? "Подтверждён"
@@ -174,11 +168,112 @@ const statusLabel = (status: RoundResultDetailsDto["status"]) =>
 			? "Оспорен"
 			: "Ожидает подтверждения";
 
+/* ------------------------------------------------------------------ */
+/*  Голосование за результат раунда                                    */
+/* ------------------------------------------------------------------ */
+
+interface VoteModalProps {
+	round: RoundResultDetailsDto | null;
+	totalRounds: number;
+	usernames: Record<string, string>;
+	onClose: () => void;
+	onVote: (agreed: boolean) => void;
+	isSubmitting: boolean;
+}
+
+const VoteModal: React.FC<VoteModalProps> = ({
+	round,
+	totalRounds,
+	usernames,
+	onClose,
+	onVote,
+	isSubmitting,
+}) => {
+	if (!round) return null;
+
+	const voteButtonClass = (colors: string) =>
+		`px-6 py-3 rounded-2xl text-white font-semibold text-lg transition-all duration-300 ${
+			isSubmitting ? "bg-gray-500 cursor-not-allowed" : `${colors} shadow-lg`
+		}`;
+
+	return (
+		<div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+			<div className="bg-[#2a2a2a] p-8 rounded-[25px] w-full max-w-lg border border-white/20 shadow-2xl">
+				<h2 className="text-white text-3xl font-light mb-2">
+					{totalRounds > 1 ? `Результат раунда ${round.roundNumber}` : "Результат"}
+				</h2>
+				<p className="text-white/60 text-sm mb-6">
+					Организатор записал результат. Подтвердите его, если всё верно, или
+					оспорьте. Игра завершится, когда игроки подтвердят все раунды.
+				</p>
+
+				<div className="max-h-[320px] overflow-y-auto mb-6 space-y-2 pr-2">
+					{round.players.map((p) => (
+						<div
+							key={p.userId}
+							className="flex items-center justify-between gap-2 p-3 rounded-xl bg-white/5"
+						>
+							<span className="text-white text-base truncate">
+								{usernames[p.userId] ?? `Игрок ${p.userId.slice(0, 8)}`}
+							</span>
+							<span className={`text-sm ${outcomeColor(p.outcome)}`}>
+								{outcomeLabel(p.outcome)}
+							</span>
+						</div>
+					))}
+				</div>
+
+				<div className="flex justify-end gap-4">
+					<button
+						type="button"
+						onClick={onClose}
+						disabled={isSubmitting}
+						className="px-6 py-3 text-white/70 hover:text-white transition-colors text-lg"
+					>
+						Отмена
+					</button>
+					<button
+						type="button"
+						onClick={() => onVote(false)}
+						disabled={isSubmitting}
+						className={voteButtonClass("bg-[#7D3030] hover:bg-[#994040]")}
+					>
+						Оспорить
+					</button>
+					<button
+						type="button"
+						onClick={() => onVote(true)}
+						disabled={isSubmitting}
+						className={voteButtonClass("bg-[#4182F9] hover:bg-[#3571e8]")}
+					>
+						{isSubmitting ? "Отправка..." : "Подтвердить"}
+					</button>
+				</div>
+			</div>
+		</div>
+	);
+};
+
 export const GameResultBlock: React.FC<{
 	results: RoundResultDetailsDto[];
 	usernames: Record<string, string>;
-}> = ({ results, usernames }) => {
+	// голоса показываем только у идущей игры
+	votes?: VoteDto[];
+}> = ({ results, usernames, votes }) => {
 	const name = (id: string) => usernames[id] ?? `Игрок ${id.slice(0, 8)}`;
+
+	// Голос игрока за результат раунда: ✓ — подтверждён, ✗ — оспорен
+	const voteMark = (roundNumber: number, userId: string) => {
+		const vote = votes?.find(
+			(v) => v.roundNumber === roundNumber && v.voterId === userId,
+		);
+		if (!vote) return null;
+		return vote.is_agreed ? (
+			<span className="ml-2 text-green-400" title="Результат подтверждён">✓</span>
+		) : (
+			<span className="ml-2 text-red-400" title="Результат оспорен">✗</span>
+		);
+	};
 
 	if (results.length === 0) {
 		return (
@@ -221,6 +316,14 @@ export const GameResultBlock: React.FC<{
 							Записано: {new Date(round.createdAt).toLocaleString()}
 						</div>
 
+						{votes && round.status === "PENDING" && (
+							<div className="text-white/70 text-sm mb-3">
+								Проголосовали:{" "}
+								{votes.filter((v) => v.roundNumber === round.roundNumber).length}{" "}
+								из {(round.players ?? []).length}
+							</div>
+						)}
+
 						<div className="space-y-2">
 							{(round.players ?? []).map((p) => {
 								const sign =
@@ -234,10 +337,14 @@ export const GameResultBlock: React.FC<{
 										key={p.userId}
 										className="flex justify-between border border-white/30 rounded-2xl p-3 text-white"
 									>
-										<span className="truncate">{name(p.userId)}</span>
+										<span className="truncate">
+											{name(p.userId)}
+											{voteMark(round.roundNumber, p.userId)}
+										</span>
 										<span className={outcomeColor(p.outcome)}>
 											{outcomeLabel(p.outcome)}
-											{p.ratingChange != null && (
+											{/* до подтверждения раунда рейтинг не пересчитан (там 0) */}
+											{round.status === "CONFIRMED" && p.ratingChange != null && (
 												<>
 													{" "}
 													({sign}
@@ -288,10 +395,62 @@ export default function RequestData() {
 	const [modalOpen, setModalOpen] = useState(false);
 	const [roundSubmitting, setRoundSubmitting] = useState(false);
 
-	// TODO: когда появится GET /requests/{id}/rounds — брать отсюда,
-	// а не из локального состояния. Пока — компромисс: один раунд
-	// в пределах одной сессии.
-	const [roundSubmitted, setRoundSubmitted] = useState(false);
+	// Модалка голосования: номер раунда, за который голосуем
+	const [voteRound, setVoteRound] = useState<number | null>(null);
+	const [voteSubmitting, setVoteSubmitting] = useState(false);
+
+	const isOrganizer =
+		!!requestData && !!user && user.id === requestData.organizerId;
+	// Администратор может писать в чат любой заявки
+	const isAdmin = user?.role === "ADMIN";
+
+	const isParticipant = useMemo(() => {
+		if (!requestData || !user) return false;
+		return requestData.participants.some((p) => p.userId === user.id);
+	}, [requestData, user]);
+
+	// Результаты раундов и голосование идущей игры (game-service)
+	const isActive = requestData?.status === "ACTIVE";
+	const totalRounds = requestData?.numberOfRounds ?? 1;
+	const roundsQuery = useRoundResults(id, isActive);
+	const rounds = roundsQuery.data ?? [];
+	const votesQuery = useRoundVotes(id, isActive && (isOrganizer || isParticipant));
+	const votes = votesQuery.data;
+
+	// Первый раунд без результата; пока раунды не загружены — неизвестен
+	const nextRound = roundsQuery.isSuccess
+		? (Array.from({ length: totalRounds }, (_, i) => i + 1).find(
+				(n) => !rounds.some((r) => r.roundNumber === n),
+			) ?? null)
+		: null;
+
+	// Раунд, в котором пользователь играл и ещё не голосовал
+	const roundToVote =
+		user && votes
+			? (rounds.find(
+					(r) =>
+						r.status === "PENDING" &&
+						r.players.some((p) => p.userId === user.id) &&
+						!votes.some(
+							(v) => v.roundNumber === r.roundNumber && v.voterId === user.id,
+						),
+				) ?? null)
+			: null;
+
+	const allRoundsConfirmed =
+		rounds.length === totalRounds &&
+		rounds.every((r) => r.status === "CONFIRMED");
+
+	// Заявку завершает core по событию из game-service (Kafka) — ждём смены статуса
+	useEffect(() => {
+		if (!id || !isActive || !allRoundsConfirmed) return;
+		const timer = setInterval(
+			() =>
+				queryClient.invalidateQueries({ queryKey: ["request", id], exact: true }),
+			5000,
+		);
+		return () => clearInterval(timer);
+	}, [id, isActive, allRoundsConfirmed, queryClient]);
 
 	const participantIds = useMemo(
 		() => requestData?.participants.map((p) => p.userId) ?? [],
@@ -312,11 +471,6 @@ export default function RequestData() {
 			setActionError(null);
 			try {
 				await api.post(`requests/${id}/${endpoint}`, body ?? undefined);
-				if (endpoint === "complete") {
-					await new Promise((resolve) =>
-						setTimeout(resolve, 4000),
-					);
-				}
 
 				if (endpoint === "cancel") {
 					navigate("/requests");
@@ -345,7 +499,6 @@ export default function RequestData() {
 		performAction("registration/close");
 	const handleOpenRegistration = () =>
 		performAction("registration/open");
-	const handleComplete = () => performAction("complete");
 
 	const handleCancel = () => {
 		if (window.confirm("Вы действительно хотите отменить заявку?")) {
@@ -359,18 +512,21 @@ export default function RequestData() {
 		}
 	};
 
-	// Записать результат раунда №1 (пока раунд только один)
+	// Записать результат следующего раунда без результата
 	const handleRecordRound = useCallback(
 		async (winners: string[], losers: string[]) => {
-			if (!id) return;
+			if (!id || nextRound === null) return;
 			setRoundSubmitting(true);
 			setActionError(null);
 			try {
-				await api.post(`requests/${id}/rounds/1/result`, {
-					winners,
-					losers,
+				await api.post("results", {
+					activityRequestId: id,
+					roundNumber: nextRound,
+					players: [
+						...winners.map((userId) => ({ userId, outcome: "WIN" })),
+						...losers.map((userId) => ({ userId, outcome: "LOSS" })),
+					],
 				});
-				setRoundSubmitted(true);
 				setModalOpen(false);
 				await refetchAll();
 			} catch (err) {
@@ -384,16 +540,37 @@ export default function RequestData() {
 				setRoundSubmitting(false);
 			}
 		},
-		[id, refetchAll],
+		[id, nextRound, refetchAll],
 	);
 
-	const isOrganizer =
-		!!requestData && !!user && user.id === requestData.organizerId;
-
-	const isParticipant = useMemo(() => {
-		if (!requestData || !user) return false;
-		return requestData.participants.some((p) => p.userId === user.id);
-	}, [requestData, user]);
+	// Голос игрока за результат раунда из модалки голосования
+	const handleVote = useCallback(
+		async (agreed: boolean) => {
+			if (!id || !user || voteRound === null) return;
+			setVoteSubmitting(true);
+			setActionError(null);
+			try {
+				await api.post("voting", {
+					activityRequestId: id,
+					roundNumber: voteRound,
+					is_agreed: agreed,
+				});
+			} catch (err) {
+				console.error("Vote error:", err);
+				const message =
+					err instanceof ApiError
+						? err.body?.message ?? err.message
+						: "Не удалось отправить голос";
+				setActionError(message);
+			} finally {
+				setVoteRound(null);
+				setVoteSubmitting(false);
+				// голоса и статусы раундов перечитываем с сервера
+				await refetchAll();
+			}
+		},
+		[id, user, voteRound, refetchAll],
+	);
 
 	const showMap = !!(requestData?.latitude && requestData?.longitude);
 
@@ -449,6 +626,75 @@ export default function RequestData() {
 	/*  Кнопки                                                         */
 	/* -------------------------------------------------------------- */
 
+	// Идущая игра: организатор вносит результаты раундов, игроки голосуют за них.
+	// Игра завершается сама, когда все раунды подтверждены.
+	const renderActiveActions = () => {
+		const isPlayer = participants.some(
+			(p) => p.userId === user?.id && p.status === "ACCEPTED",
+		);
+		if (!isOrganizer && !isPlayer) return null;
+
+		const canRecord = isOrganizer && nextRound !== null;
+		const acceptedCount = participants.filter((p) => p.status === "ACCEPTED").length;
+
+		if (!canRecord && !roundToVote) {
+			const hint = !roundsQuery.isSuccess
+				? "Загрузка результатов..."
+				: allRoundsConfirmed
+					? "Все раунды подтверждены, игра скоро завершится"
+					: rounds.some((r) => r.status === "DISPUTED")
+						? "Результат оспорен, его рассмотрит администратор"
+						: rounds.length === 0
+							? "Организатор ещё не внёс результат"
+							: rounds.some((r) => r.status === "PENDING")
+								? "Ожидаем голоса игроков"
+								: "Ожидаем результат следующего раунда";
+			return (
+				<div className="rounded-[25px] px-4 py-6 w-full text-center text-white/70 text-[20px] bg-[#2a2a2a]">
+					{hint}
+				</div>
+			);
+		}
+
+		return (
+			<>
+				{canRecord && (
+					<button
+						onClick={() => setModalOpen(true)}
+						disabled={actionLoading || roundSubmitting || acceptedCount < 2}
+						className={`rounded-[25px] px-4 py-6 mb-6 w-full text-white text-[25px] font-normal shadow-[0_8px_4px_0_rgba(0,0,0,0.50)] transition-colors ${
+							actionLoading || roundSubmitting || acceptedCount < 2
+								? "bg-gray-500 cursor-not-allowed"
+								: "bg-[#4182F9] hover:bg-[#3571e8]"
+						}`}
+					>
+						{roundSubmitting
+							? "Отправка..."
+							: totalRounds > 1
+								? `Ввести результат раунда ${nextRound}`
+								: "Ввести результат"}
+					</button>
+				)}
+
+				{roundToVote && (
+					<button
+						onClick={() => setVoteRound(roundToVote.roundNumber)}
+						disabled={voteSubmitting}
+						className={`rounded-[25px] px-4 py-6 mb-6 w-full text-white text-[25px] font-normal shadow-[0_8px_4px_0_rgba(0,0,0,0.50)] transition-colors ${
+							voteSubmitting
+								? "bg-gray-500 cursor-not-allowed"
+								: "bg-green-700 hover:bg-green-800"
+						}`}
+					>
+						{totalRounds > 1
+							? `Подтвердить результат раунда ${roundToVote.roundNumber}`
+							: "Подтвердить результат"}
+					</button>
+				)}
+			</>
+		);
+	};
+
 	const renderActionButtons = () => {
 		const isFull = currentPlayers >= maxPlayers;
 
@@ -463,6 +709,10 @@ export default function RequestData() {
 					</span>
 				</button>
 			);
+		}
+
+		if (status === "ACTIVE") {
+			return renderActiveActions();
 		}
 
 		if (isOrganizer) {
@@ -518,45 +768,6 @@ export default function RequestData() {
 				);
 			}
 
-			if (status === "ACTIVE") {
-				if (!roundSubmitted) {
-					return (
-						<button
-							onClick={() => setModalOpen(true)}
-							disabled={
-								actionLoading || roundSubmitting ||
-								participants.filter(
-									(p) => p.status === "ACCEPTED",
-								).length < 2
-							}
-							className={`rounded-[25px] px-4 py-6 mb-6 w-full text-white text-[25px] font-normal shadow-[0_8px_4px_0_rgba(0,0,0,0.50)] transition-colors ${
-								actionLoading || roundSubmitting
-									? "bg-gray-500 cursor-not-allowed"
-									: "bg-[#4182F9] hover:bg-[#3571e8]"
-							}`}
-						>
-							{roundSubmitting
-								? "Отправка..."
-								// : "Ввести результат раунда 1"
-								: "Ввести результат"}
-						</button>
-					);
-				}
-
-				return (
-					<button
-						onClick={handleComplete}
-						disabled={actionLoading}
-						className={`rounded-[25px] px-4 py-6 mb-6 w-full text-white text-[25px] font-normal shadow-[0_8px_4px_0_rgba(0,0,0,0.50)] transition-colors ${
-							actionLoading
-								? "bg-gray-500 cursor-not-allowed"
-								: "bg-green-700 hover:bg-green-800"
-						}`}
-					>
-						{actionLoading ? "Загрузка..." : "Завершить игру"}
-					</button>
-				);
-			}
 		}
 
 		if (isParticipant && status === "PLANNED") {
@@ -791,6 +1002,14 @@ export default function RequestData() {
 										<GameResultBlock results={gameResults} usernames={usernames} />
 									)}
 
+									{status === "ACTIVE" && rounds.length > 0 && (
+										<GameResultBlock
+											results={rounds}
+											usernames={usernames}
+											votes={votes}
+										/>
+									)}
+
 									<div className="my-8">
 										<h3 className="text-3xl font-semibold mb-4 text-white">
 											Местоположение
@@ -840,7 +1059,8 @@ export default function RequestData() {
 
 			<RoundModal
 				isOpen={modalOpen}
-				roundNumber={1}
+				roundNumber={nextRound ?? 1}
+				totalRounds={totalRounds}
 				participants={participants}
 				usernames={usernames}
 				onClose={() => setModalOpen(false)}
@@ -848,10 +1068,19 @@ export default function RequestData() {
 				isSubmitting={roundSubmitting}
 			/>
 
+			<VoteModal
+				round={rounds.find((r) => r.roundNumber === voteRound) ?? null}
+				totalRounds={totalRounds}
+				usernames={usernames}
+				onClose={() => setVoteRound(null)}
+				onVote={handleVote}
+				isSubmitting={voteSubmitting}
+			/>
+
 			{!isLoading && requestData && (
 				<CornerWidgets>
-					{/* Сообщение в заявку — доступно участникам и организатору */}
-					{(isOrganizer || isParticipant) && (
+					{/* Сообщение в заявку — участникам, организатору и администратору */}
+					{(isOrganizer || isParticipant || isAdmin) && (
 						<MessageWidget
 							targetId={requestData.id}
 							mode="activity-request"

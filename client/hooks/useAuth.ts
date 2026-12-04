@@ -8,17 +8,12 @@ import { tokenStorage } from "@/lib/tokenStorage";
 const ME_QUERY_KEY = ["auth-user"] as const;
 
 
-interface MeDto {
-	id: string;
-	nickname: string;
-	name: string | null;
-	surname: string | null;
-	email: string;
-	isVerified: boolean;
-	birthdate: string;
-}
+export type MessagePolicy = "NO_ONE" | "ONLY_FRIENDS" | "EVERYBODY";
+
+export type UserRole = "ADMIN" | "MODERATOR" | "USER";
 
 
+// Ответ GET /user/me: age считает profile-service, birthdate нужна форме настроек
 export interface User {
 	id: string;
 	nickname: string;
@@ -26,6 +21,8 @@ export interface User {
 	surname: string | null;
 	email: string;
 	isVerified: boolean;
+	role: UserRole;
+	messagePolicy: MessagePolicy;
 	age: number;
 	birthdate: string;
 }
@@ -41,34 +38,8 @@ interface RegisterPayload {
 }
 
 
-function calcAge(birthdate: string | null | undefined): number {
-	if (!birthdate) return 0;
-
-	const [y, m, d] = birthdate.slice(0, 10).split("-").map(Number);
-	if (!y || !m || !d) return 0;
-
-	const birth = new Date(y, m - 1, d);
-	if (Number.isNaN(birth.getTime())) return 0;
-
-	const now = new Date();
-	let age = now.getFullYear() - birth.getFullYear();
-
-	const hadBirthdayThisYear =
-		now.getMonth() > birth.getMonth() ||
-		(now.getMonth() === birth.getMonth() && now.getDate() >= birth.getDate());
-
-	if (!hadBirthdayThisYear) age -= 1;
-
-	return age < 0 ? 0 : age;
-}
-
 async function fetchMe(): Promise<User | null> {
-	const me = await api.get<MeDto>("user/me");
-	if (!me) return;
-	return {
-		...me,
-		age: calcAge(me.birthdate),
-	}
+	return (await api.get<User>("user/me")) ?? null;
 }
 
 
@@ -142,7 +113,7 @@ export function useAuth() {
 	
 	const register = useCallback(
 		async (payload: RegisterPayload) => {
-			await api.post<void>("user/register", payload, {
+			await api.post<void>("user", payload, {
 				skipAuth: true,
 			});
 			await login(payload.email, payload.password);
@@ -175,7 +146,7 @@ export function useAuth() {
 
 	const confirmPasswordReset = useCallback((email: string, code: string) => {
 		return api.post<void>(
-			"verification/verify-password-reset",
+			"verification/password-reset",
 			{"email": email, "code": code},
 			{ skipAuth: true },
 		);
@@ -184,7 +155,7 @@ export function useAuth() {
 
 	const changePassword = useCallback((oldPassword: string, newPassword: string) => {
 		return api.put<void>(
-			"user/change-password",
+			"user/password",
 			{"oldPassword": oldPassword, "newPassword": newPassword}
 		);
 	}, []);
@@ -192,7 +163,7 @@ export function useAuth() {
 
 	const changeEmail = useCallback((email: string) => {
 		return api.put<void>(
-			"user/change-email",
+			"user/email",
 			email,
 		);
 	}, []);
@@ -205,12 +176,14 @@ export function useAuth() {
 			surname: string | null,
 			birthdate: string
 		) => {
-			await api.put<void>("user/update-user",
+			await api.put<void>("user",
 				{
 					"nickname": nickname,
 					"name": name,
 					"surname": surname,
 					"birthdate": birthdate,
+					// обязателен в profile-service — передаём текущую настройку пользователя
+					"messagePolicy": queryClient.getQueryData<User>(ME_QUERY_KEY)?.messagePolicy,
 				});
 			await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
 		},
@@ -218,7 +191,7 @@ export function useAuth() {
 	)
 
 	const deleteUser = useCallback( async () => {
-		await api.delete("user/delete");
+		await api.delete("user");
 		tokenStorage.clear();
 		queryClient.setQueryData(ME_QUERY_KEY, null);
 		queryClient.invalidateQueries({queryKey: ME_QUERY_KEY});

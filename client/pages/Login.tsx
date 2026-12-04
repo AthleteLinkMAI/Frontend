@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { ApiError } from "@/lib/apiClient";
 
 
 export default function Login() {
 	const navigate = useNavigate();
+	const location = useLocation();
+	// Сообщение с другой страницы, например после сброса пароля
+	const notice = (location.state as { notice?: string } | null)?.notice;
 	const { login, user } = useAuth();
 	const [justLoggedIn, setJustLoggedIn] = useState(false);
 
@@ -61,6 +64,12 @@ export default function Login() {
 					<h1 className="text-2xl md:text-3xl lg:text-[31px] font-bold text-white text-center mb-8 md:mb-12 leading-[120%] tracking-tight">
 						Авторизация в AthleteLink
 					</h1>
+
+					{notice && (
+						<div className="mb-6 p-4 border border-green-500 bg-green-500/10">
+							<p className="text-green-400 text-center text-sm">{notice}</p>
+						</div>
+					)}
 
 					<form onSubmit={handleLogin} className="space-y-6">
 						{/* Email/Nickname Field */}

@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { useState, useEffect, useRef } from "react";
+import { Scale } from "lucide-react";
 import SmallRequestCard from "@/components/SmallRequestCard";
 import { useAuth } from "@/hooks/useAuth";
 import { getTimeGreeting } from "@/components/TimeParse";
@@ -180,6 +181,16 @@ export default function HeaderMenu({ onProfileClick }: HeaderMenuProps) {
 					<div className="w-[7px] h-[11px] border-[0.3px] border-black bg-[#D9D9D9] absolute left-[19px] top-[22px]" />
 					<div className="w-[7px] h-[16px] border-[0.3px] border-black bg-[#D9D9D9] absolute left-[26px] top-[17px]" />
 				</button>
+
+				{user?.role === "ADMIN" && (
+					<button
+						onClick={() => navigate("/admin/disputes")}
+						title="Споры по результатам"
+						className="w-[46px] h-[47px] rounded-[10px] bg-white/50 flex items-center justify-center hover:bg-white/70 transition-colors"
+					>
+						<Scale className="w-[22px] h-[22px] text-black/60" />
+					</button>
+				)}
 
 				<button onClick={onProfileClick ?? (() => navigate("/profile"))}>
 					<img
