@@ -24,6 +24,7 @@ import Leaderboard from "./pages/Leaderboard";
 import NotFound from "./pages/NotFound";
 import PasswordResetRequest from "./pages/PasswordResetRequest";
 import PasswordResetConfirm from "./pages/PasswordResetConfirm";
+import Disputes from "./pages/Disputes";
 import ErrorBoundary from "./components/ErrorBoundary";
 
 const queryClient = new QueryClient();
@@ -63,6 +64,7 @@ export const App = () => (
 							<Route path="/requests/:id" element={<RequestData />} />
 							<Route path="/requests/create" element={<CreateRequest />} />
 							<Route path="/leaderboard" element={<Leaderboard />} />
+							<Route path="/admin/disputes" element={<Disputes />} />
 						</Route>
 
 						<Route path="*" element={<NotFound />} />

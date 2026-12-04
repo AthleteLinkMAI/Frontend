@@ -75,7 +75,7 @@ export default function Settings() {
 		setName(user.name ?? "");
 		setSurname(user.surname ?? "");
 		setEmail(user.email || "");
-		setBirthdate(parseDate((user as any).birthdate));
+		setBirthdate(parseDate(user.birthdate));
 	}, [user, isLoading]);
 
 	const openCalendar = () => {
@@ -131,7 +131,7 @@ export default function Settings() {
 			const nameChanged = nameForApi !== user.name;
 			const surnameChanged = surnameForApi !== user.surname;
 			const birthdateChanged =
-				birthdateForApi !== (((user as any).birthdate ?? "") as string).slice(0, 10);
+				birthdateForApi !== (user.birthdate ?? "").slice(0, 10);
 			const emailChanged = email !== user.email;
 
 			if (nicknameChanged || nameChanged || surnameChanged || birthdateChanged) {

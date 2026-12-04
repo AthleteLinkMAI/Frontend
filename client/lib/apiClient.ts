@@ -94,8 +94,11 @@ export async function apiRequest<T = unknown>(
     const url = `${API_URL}/${API_PREFIX}/${path}`;
     const method = rest.method || "GET";
 
+    // Эндпоинты с `@RequestBody String` (email, коды) ждут сырой текст, а не JSON-строку в кавычках
+    const isText = typeof body === "string";
+
     const buildHeaders = (token?: string | null): HeadersInit => ({
-        "Content-Type": "application/json",
+        "Content-Type": isText ? "text/plain" : "application/json",
         ...(token && !skipAuth ? { Authorization: `Bearer ${token}` } : {}),
         ...(headers || {}),
     });
@@ -106,7 +109,7 @@ export async function apiRequest<T = unknown>(
             ...rest,
             credentials: "include",
             headers: finalHeaders,
-            body: body !== undefined ? JSON.stringify(body) : undefined,
+            body: body === undefined ? undefined : isText ? body : JSON.stringify(body),
         });
     };
 
