@@ -39,6 +39,10 @@ interface RegisterPayload {
 
 
 async function fetchMe(): Promise<User | null> {
+	// После перезагрузки access-токена в памяти нет — восстанавливаем его по refresh-cookie
+	if (!tokenStorage.getAccess() && !(await refreshAccessToken())) {
+		return null;
+	}
 	return (await api.get<User>("user/me")) ?? null;
 }
 
@@ -60,10 +64,11 @@ export function useAuth() {
 	// 	};
 
 	const { data: user, isLoading, refetch } = useQuery({
-		queryKey: ["auth-user"],
+		queryKey: ME_QUERY_KEY,
 		queryFn: fetchMe,
 		retry: false,
-		enabled: !!tokenStorage.getAccess(),
+		// useAuth() вызывают многие компоненты: без этого refresh и /user/me дёргались бы на каждом монтировании и фокусе вкладки
+		staleTime: Infinity,
 	});
 
 	//Выход при 401
