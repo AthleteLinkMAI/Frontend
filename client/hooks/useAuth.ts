@@ -2,10 +2,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, refreshAccessToken } from "@/lib/apiClient";
+import { isApiStatus } from "@/lib/errors";
 import { tokenStorage } from "@/lib/tokenStorage";
 
 
 export const ME_QUERY_KEY = ["auth-user"] as const;
+
+// Переход в react-router идёт через startTransition, и после выхода ProtectedRoute успевал отправить на /login
+// раньше, чем открывалась главная. Сразу после выхода или удаления аккаунта он ведёт на главную
+let signedOutAt = 0;
+export const justSignedOut = () => Date.now() - signedOutAt < 3000;
+const PROFILE_WAIT_ATTEMPTS = 12;
 
 
 export type MessagePolicy = "NO_ONE" | "ONLY_FRIENDS" | "EVERYBODY";
@@ -35,6 +42,14 @@ interface RegisterPayload {
 	email: string;
 	password: string;
 	birthdate: string;
+}
+
+
+// auth-service не удаляет учётную запись, пока у неё остаются refresh-токены (внешний ключ в БД), —
+// поэтому сначала завершаем все сеансы. Access-токен при этом продолжает действовать до удаления
+async function deleteAccount() {
+	await api.delete<void>("session/all");
+	await api.delete<void>("user");
 }
 
 
@@ -99,8 +114,11 @@ export function useAuth() {
 			}
 
 			const me = await queryClient.fetchQuery({
-				queryKey:ME_QUERY_KEY,
-				queryFn: fetchMe
+				queryKey: ME_QUERY_KEY,
+				queryFn: fetchMe,
+				// Профиль новому пользователю profile-service создаёт через Kafka — после регистрации ждём его несколько секунд
+				retry: (failureCount, error) => isApiStatus(error, 404) && failureCount < PROFILE_WAIT_ATTEMPTS,
+				retryDelay: 700,
 			});
 
 			if (!me) {
@@ -121,9 +139,22 @@ export function useAuth() {
 			await api.post<void>("user", payload, {
 				skipAuth: true,
 			});
-			await login(payload.email, payload.password);
+			try {
+				await login(payload.email, payload.password);
+			} catch (err) {
+				if (!isApiStatus(err, 404) || !tokenStorage.getAccess()) throw err;
+				// auth-service проверяет только почту, а профиль с занятым никнеймом profile-service не создаёт.
+				// Откатываем регистрацию, чтобы почту можно было использовать снова
+				await deleteAccount().catch(() => undefined);
+				tokenStorage.clear();
+				queryClient.setQueryData(ME_QUERY_KEY, null);
+				throw new ApiError(409, {
+					code: "PROFILE_NOT_CREATED",
+					message: "User with this nickname already exists",
+				});
+			}
 		},
-		[login]
+		[login, queryClient]
 	);
 
 
@@ -133,9 +164,10 @@ export function useAuth() {
 		} catch {
 			//Неважно
 		} finally {
+			signedOutAt = Date.now();
 			tokenStorage.clear();
 			queryClient.setQueryData(ME_QUERY_KEY, null);
-			navigate("/");
+			navigate("/", { replace: true });
 		}
 	}, [navigate, queryClient]);
 
@@ -196,8 +228,9 @@ export function useAuth() {
 		[queryClient]
 	)
 
-	const deleteUser = useCallback( async () => {
-		await api.delete("user");
+	const deleteUser = useCallback(async () => {
+		await deleteAccount();
+		signedOutAt = Date.now();
 		tokenStorage.clear();
 		queryClient.setQueryData(ME_QUERY_KEY, null);
 		queryClient.invalidateQueries({queryKey: ME_QUERY_KEY});

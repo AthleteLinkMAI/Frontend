@@ -50,7 +50,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 				<AlertDialogContent>
 					<AlertDialogHeader>
 						<AlertDialogTitle>{options?.title}</AlertDialogTitle>
-						{options?.description && <AlertDialogDescription>{options.description}</AlertDialogDescription>}
+						<AlertDialogDescription className={options?.description ? undefined : "sr-only"}>
+							{options?.description ?? options?.title}
+						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
 						<AlertDialogCancel onClick={() => close(false)}>{options?.cancelLabel ?? "Отмена"}</AlertDialogCancel>

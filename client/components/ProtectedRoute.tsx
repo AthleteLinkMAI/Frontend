@@ -2,7 +2,7 @@ import { Navigate, Outlet, useLocation } from "react-router-dom";
 
 import { LogoMark } from "@/components/common/Logo";
 import { Spinner } from "@/components/common/Spinner";
-import { useAuth } from "@/hooks/useAuth";
+import { justSignedOut, useAuth } from "@/hooks/useAuth";
 
 export function FullScreenLoader() {
 	return (
@@ -20,6 +20,7 @@ export default function ProtectedRoute() {
 	if (isLoading) return <FullScreenLoader />;
 
 	if (!user) {
+		if (justSignedOut()) return <Navigate to="/" replace />;
 		return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
 	}
 
