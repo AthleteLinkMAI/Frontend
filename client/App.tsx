@@ -23,7 +23,10 @@ import AllRequests from "./pages/AllRequests";
 import RequestData from "./pages/RequestData";
 import CreateRequest from "./pages/CreateRequest";
 import Leaderboard from "./pages/Leaderboard";
-import Disputes from "./pages/Disputes";
+import { AdminGuard, AdminIndex, RequireRole } from "./pages/admin/AdminRoutes";
+import DisputesPage from "./pages/admin/DisputesPage";
+import ReportsPage from "./pages/admin/ReportsPage";
+import UsersPage from "./pages/admin/UsersPage";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient({
@@ -65,7 +68,19 @@ export const App = () => (
 									<Route path="/profile" element={<Profile />} />
 									<Route path="/user/:userId" element={<PublicProfile />} />
 									<Route path="/settings" element={<Settings />} />
-									<Route path="/admin/disputes" element={<Disputes />} />
+									<Route path="/admin" element={<AdminGuard />}>
+										<Route index element={<AdminIndex />} />
+										<Route
+											path="disputes"
+											element={
+												<RequireRole roles={["ADMIN"]}>
+													<DisputesPage />
+												</RequireRole>
+											}
+										/>
+										<Route path="reports" element={<ReportsPage />} />
+										<Route path="users" element={<UsersPage />} />
+									</Route>
 								</Route>
 							</Route>
 
