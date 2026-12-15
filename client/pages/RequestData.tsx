@@ -38,10 +38,9 @@ import { ParticipantsCard } from "@/components/request/ParticipantsCard";
 import { RoundResultDialog, RoundsList, VoteDialog } from "@/components/request/Rounds";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { ChatSheet } from "@/components/chat/ChatSheet";
-import { CornerWidgets } from "@/components/CornerWidgets";
-import { ReportWidget } from "@/components/widgets/ReportWidget";
+import { ReportDialog, type ReportTarget } from "@/components/reports/ReportDialog";
 import { useAuth } from "@/hooks/useAuth";
-import { useLastMessage } from "@/hooks/useChat";
+import { useLastMessage, type ChatMessage } from "@/hooks/useChat";
 import { useIsDesktop } from "@/hooks/useMediaQuery";
 import {
 	useGameResult,
@@ -145,11 +144,13 @@ export default function RequestData() {
 	const participantIds = useMemo(() => request?.participants.map((p) => p.userId) ?? [], [request]);
 	const { data: usernames = {} } = useUserNames(participantIds);
 	const nameOf = (userId: string) => usernames[userId] ?? "игрок";
+	const reportName = (userId: string) => (usernames[userId] ? `@${usernames[userId]}` : "пользователя");
 
 	const [busy, setBusy] = useState<string | null>(null);
 	const [roundDialogOpen, setRoundDialogOpen] = useState(false);
 	const [voteRound, setVoteRound] = useState<number | null>(null);
 	const [chatOpen, setChatOpen] = useState(false);
+	const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
 	const isDesktop = useIsDesktop();
 
 	const rounds = roundsQuery.data ?? [];
@@ -265,6 +266,13 @@ export default function RequestData() {
 		readOnlyReason: "Модераторы читают чат, но не пишут в него.",
 		names: usernames,
 		emptyHint: "Сообщений пока нет. Договоритесь о времени сбора, форме или инвентаре.",
+		onReport: (message: ChatMessage) =>
+			setReportTarget({
+				responderId: message.senderId,
+				responderName: reportName(message.senderId),
+				activityRequestId: request.id,
+				message,
+			}),
 	};
 
 	/* --------------------------- действия --------------------------- */
@@ -651,6 +659,23 @@ export default function RequestData() {
 						busyKey={busy}
 						onKick={handleKick}
 						onDecide={handleDecide}
+						extraActions={
+							chatCanRead
+								? [
+										{
+											label: "Пожаловаться",
+											icon: <Flag />,
+											destructive: true,
+											onSelect: (userId) =>
+												setReportTarget({
+													responderId: userId,
+													responderName: reportName(userId),
+													activityRequestId: request.id,
+												}),
+										},
+									]
+								: []
+						}
 					/>
 
 					<Card id="location" className="scroll-mt-24">
@@ -709,9 +734,7 @@ export default function RequestData() {
 				onVote={handleVote}
 			/>
 
-			<CornerWidgets>
-				{!isOrganizer && organizerId && <ReportWidget responderId={organizerId} activityRequestId={request.id} />}
-			</CornerWidgets>
+			<ReportDialog target={reportTarget} currentUserId={user?.id} onClose={() => setReportTarget(null)} />
 		</div>
 	);
 }
