@@ -40,7 +40,7 @@ export function Logo({ to = "/", className, markClassName, showText = true }: Lo
 		>
 			<LogoMark className={cn("transition-transform duration-300 group-hover:-rotate-6", markClassName)} />
 			{showText && (
-				<span className="font-display text-[17px] font-semibold tracking-tight text-foreground">
+				<span className="whitespace-nowrap font-display text-[17px] font-semibold tracking-tight text-foreground">
 					Athlete<span className="text-primary">Link</span>
 				</span>
 			)}

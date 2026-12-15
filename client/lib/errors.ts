@@ -67,6 +67,8 @@ const KNOWN_MESSAGES: [RegExp, Translation][] = [
 	[/^user is banned/i, "Аккаунт заблокирован"],
 	[/^user not found/i, "Пользователь не найден"],
 	[/nickname already exists/i, "Этот никнейм уже занят"],
+	[/user with this email already exists/i, "Эта почта уже зарегистрирована"],
+	[/password reset code already exists/i, "Код уже отправлен — проверьте почту"],
 	[/password must be at least 8/i, "Пароль должен быть не короче 8 символов"],
 	[/username must be between 3 and 30/i, "Никнейм — от 3 до 30 символов"],
 	[/invalid email format/i, "Некорректный адрес почты"],
