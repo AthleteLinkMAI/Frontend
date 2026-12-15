@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import HeaderMenu from "@/components/HeaderMenu";
 import { Calendar } from "@/components/ui/calendar";
 import {
 	Popover,
@@ -199,11 +198,10 @@ export default function CreateRequest() {
 	const selectedSportName = sportLimits ? sportLimits.name : "Выберите из списка";
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
+		<div className="overflow-y-auto">
+			<div className="flex">
 				{/* Main Content */}
 				<div className="flex-1 p-7">
-					<HeaderMenu />
 
 					{/* Main Content Area */}
 					<div className="rounded-[10px] bg-[#797777]/50 p-8 min-h-[918px]">

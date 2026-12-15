@@ -1,8 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom"
 import { useAuth } from "@/hooks/useAuth";
-import HeaderMenu from "@/components/HeaderMenu";
-import SidebarNav from "@/components/SidebarMenu";
 import { Calendar } from "@/components/ui/calendar";
 import { ApiError } from "@/lib/apiClient";
 
@@ -242,12 +240,10 @@ export default function Settings() {
 	// ------------------------------------------------------------------
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
-				<SidebarNav activePage="settings" />
+		<div className="overflow-y-auto">
+			<div className="flex">
 
 				<div className="flex-1 p-7 overflow-y-auto">
-					<HeaderMenu />
 
 					{/* Загрузка */}
 					{isLoading && (

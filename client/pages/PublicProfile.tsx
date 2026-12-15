@@ -1,6 +1,5 @@
 import { useParams, useSearchParams } from "react-router-dom";
 import { usePublicProfile } from "@/hooks/usePublicProfile";
-import HeaderMenu from "@/components/HeaderMenu";
 import ProfileCard from "@/components/ProfileCard";
 import { CornerWidgets } from "@/components/CornerWidgets";
 import { MessageWidget } from "@/components/widgets/MessageWidget";
@@ -17,9 +16,8 @@ export default function PublicProfile() {
     const isSelf = !!user && !!userId && user.id === userId;
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
+        <div className="overflow-y-auto">
             <div className="flex-1 p-7 overflow-y-auto">
-                <HeaderMenu />
 
                 {isLoading && (
                     <div className="flex items-center justify-center py-24">

@@ -1,6 +1,4 @@
 import { usePublicProfile } from "@/hooks/usePublicProfile"
-import HeaderMenu from "@/components/HeaderMenu";
-import SidebarNav from "@/components/SidebarMenu";
 import { useAuth } from "@/hooks/useAuth";
 import ProfileCard from "@/components/ProfileCard";
 
@@ -12,13 +10,11 @@ export default function Profile() {
 	const isProfileLoading = isAuthLoading || isLoading;
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
-				<SidebarNav activePage="profile" />
+		<div className="overflow-y-auto">
+			<div className="flex">
 
 
 				<div className="flex-1 p-7 overflow-y-auto">
-					<HeaderMenu />
 
 					{isProfileLoading && 
 						<div className="flex items-center justify-center py-24">

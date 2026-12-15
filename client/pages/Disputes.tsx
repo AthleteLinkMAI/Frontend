@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import HeaderMenu from "@/components/HeaderMenu";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserNames } from "@/hooks/useUserNames";
 import {
@@ -147,9 +146,8 @@ export default function Disputes() {
 	};
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
+		<div className="overflow-y-auto">
 			<div className="flex-1 p-7">
-				<HeaderMenu />
 
 				{actionError && (
 					<div className="fixed top-0 left-0 right-0 p-3 bg-red-600 text-white text-center z-50">

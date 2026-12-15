@@ -1,6 +1,5 @@
 import { useNavigate, useParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import HeaderMenu from "@/components/HeaderMenu";
 import DisplayMap from "@/components/DisplayMap";
 import { api, ApiError } from "@/lib/apiClient";
 import {
@@ -580,7 +579,7 @@ export default function RequestData() {
 
 	if (isLoading) {
 		return (
-			<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] flex items-center justify-center">
+			<div className="flex items-center justify-center">
 				<p className="text-white text-2xl">Загрузка данных...</p>
 			</div>
 		);
@@ -588,7 +587,7 @@ export default function RequestData() {
 
 	if (loadError || !requestData) {
 		return (
-			<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] p-8">
+			<div className="p-8">
 				<div className="bg-red-900/50 p-6 rounded-xl text-white text-center">
 					<p className="text-2xl font-bold mb-4">Ошибка</p>
 					<p>
@@ -933,9 +932,8 @@ export default function RequestData() {
 	/* -------------------------------------------------------------- */
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
+		<div className="overflow-y-auto">
 			<div className="flex-1 p-7 overflow-y-auto">
-				<HeaderMenu />
 				<div className="px-7 py-9">
 					{actionLoading && (
 						<div className="fixed top-0 left-0 right-0 p-3 bg-blue-500 text-white text-center z-50">

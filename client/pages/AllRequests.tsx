@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import HeaderMenu from "@/components/HeaderMenu";
 import { useActiveRequests, RequestItem } from "@/hooks/useActiveRequests";
 import { DATE_FILTERS } from "@/constants/filterConstants";
 import { useSports, type Sport } from "@/hooks/useSports";
@@ -150,10 +149,9 @@ export default function AllRequests() {
 	};
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
+		<div className="overflow-y-auto">
+			<div className="flex">
 				<div className="flex-1 p-7 overflow-y-auto">
-					<HeaderMenu />
 
 					<div className="rounded-[10px] bg-[#797777]/50 p-8 min-h-[918px]">
 						<div className="flex items-center justify-between mb-8">

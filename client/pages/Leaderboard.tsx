@@ -1,6 +1,5 @@
 import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import HeaderMenu from "@/components/HeaderMenu";
 import { useLeaderboard, type LeaderboardEntry } from "@/hooks/useLeaderboard";
 import { useSports } from "@/hooks/useSports";
 
@@ -71,10 +70,9 @@ export default function Leaderboard() {
 
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
+		<div className="overflow-y-auto">
+			<div className="flex">
 				<div className="flex-1 p-7">
-					<HeaderMenu />
 
 					<div className="rounded-[10px] bg-[#797777]/50 p-8 min-h-[918px] relative">
 						
