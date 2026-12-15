@@ -13,6 +13,7 @@ import {
 	Lock,
 	LogOut,
 	MapPin,
+	MessagesSquare,
 	Play,
 	Repeat,
 	SearchX,
@@ -35,10 +36,13 @@ import { SportIcon, StatusBadge } from "@/components/common/badges";
 import DisplayMap, { yandexMapsUrl } from "@/components/DisplayMap";
 import { ParticipantsCard } from "@/components/request/ParticipantsCard";
 import { RoundResultDialog, RoundsList, VoteDialog } from "@/components/request/Rounds";
+import { ChatPanel } from "@/components/chat/ChatPanel";
+import { ChatSheet } from "@/components/chat/ChatSheet";
 import { CornerWidgets } from "@/components/CornerWidgets";
-import { MessageWidget } from "@/components/widgets/MessageWidget";
 import { ReportWidget } from "@/components/widgets/ReportWidget";
 import { useAuth } from "@/hooks/useAuth";
+import { useLastMessage } from "@/hooks/useChat";
+import { useIsDesktop } from "@/hooks/useMediaQuery";
 import {
 	useGameResult,
 	useJoinRequests,
@@ -66,9 +70,46 @@ function InfoTile({ icon, label, children }: { icon: ReactNode; label: string; c
 	);
 }
 
+// На телефоне чат открывается во всплывающей панели — на странице только превью
+function ChatLauncher({
+	requestId,
+	canRead,
+	lockedReason,
+	nameOf,
+	onOpen,
+}: {
+	requestId: string;
+	canRead: boolean;
+	lockedReason: string;
+	nameOf: (userId: string) => string;
+	onOpen: () => void;
+}) {
+	const { data: last } = useLastMessage("request", requestId, canRead);
+	const preview = !canRead
+		? lockedReason
+		: last
+			? `${nameOf(last.senderId)}: ${last.message}`
+			: "Сообщений пока нет — обсудите детали игры";
+	return (
+		<button
+			onClick={onOpen}
+			className="surface surface-interactive flex w-full items-center gap-3 p-4 text-left"
+		>
+			<span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+				{canRead ? <MessagesSquare className="size-5" /> : <Lock className="size-5" />}
+			</span>
+			<span className="min-w-0 flex-1">
+				<span className="block font-semibold">Чат игры</span>
+				<span className="block truncate text-sm text-muted-foreground">{preview}</span>
+			</span>
+			<span className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground">Открыть</span>
+		</button>
+	);
+}
+
 function RequestSkeleton() {
 	return (
-		<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+		<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px]">
 			<div className="space-y-6">
 				<Skeleton className="h-80 rounded-2xl" />
 				<Skeleton className="h-64 rounded-2xl" />
@@ -108,6 +149,8 @@ export default function RequestData() {
 	const [busy, setBusy] = useState<string | null>(null);
 	const [roundDialogOpen, setRoundDialogOpen] = useState(false);
 	const [voteRound, setVoteRound] = useState<number | null>(null);
+	const [chatOpen, setChatOpen] = useState(false);
+	const isDesktop = useIsDesktop();
 
 	const rounds = roundsQuery.data ?? [];
 	const votes = votesQuery.data;
@@ -199,6 +242,30 @@ export default function RequestData() {
 	// core считает места вместе с заявками, ждущими решения организатора
 	const isFull = acceptedIds.length + pendingCount >= maxPlayers;
 	const hasMap = latitude != null && longitude != null && !(latitude === 0 && longitude === 0);
+
+	// chat-service: читают принятые участники, админы и модераторы; пишут участники и админы
+	const isStaff = user?.role === "ADMIN" || user?.role === "MODERATOR";
+	const chatCanRead = isPlayer || isStaff;
+	const chatCanWrite = isPlayer || user?.role === "ADMIN";
+	const chatLockedReason =
+		myStatus === "PENDING"
+			? "Чат откроется, когда организатор примет вашу заявку."
+			: myStatus === "KICKED"
+				? "Вы исключены из этой игры."
+				: "Чат доступен участникам игры. Присоединитесь, чтобы общаться с командой.";
+	const chatProps = {
+		kind: "request" as const,
+		targetId: request.id,
+		title: "Чат игры",
+		subtitle: chatCanRead ? `Участников: ${acceptedIds.length}` : "Только для участников",
+		currentUserId: user?.id,
+		canRead: chatCanRead,
+		canWrite: chatCanWrite,
+		lockedReason: chatLockedReason,
+		readOnlyReason: "Модераторы читают чат, но не пишут в него.",
+		names: usernames,
+		emptyHint: "Сообщений пока нет. Договоритесь о времени сбора, форме или инвентаре.",
+	};
 
 	/* --------------------------- действия --------------------------- */
 
@@ -483,7 +550,7 @@ export default function RequestData() {
 				Назад
 			</button>
 
-			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[minmax(0,1fr)_420px]">
 				<div className="min-w-0 space-y-6">
 					<Card className="relative overflow-hidden">
 						<div className="pointer-events-none absolute -right-20 -top-24 size-72 rounded-full bg-primary/10 blur-3xl" />
@@ -538,6 +605,16 @@ export default function RequestData() {
 						<div className="relative border-t border-border/70 bg-secondary/30 p-5 sm:px-7">{renderActions()}</div>
 					</Card>
 
+					{!isDesktop && (
+						<ChatLauncher
+							requestId={request.id}
+							canRead={chatCanRead}
+							lockedReason={chatLockedReason}
+							nameOf={(senderId) => (senderId === user?.id ? "Вы" : nameOf(senderId))}
+							onOpen={() => setChatOpen(true)}
+						/>
+					)}
+
 					{(isActive || isCompleted) && (
 						<Card>
 							<CardHeader className="pb-3">
@@ -562,6 +639,19 @@ export default function RequestData() {
 							</CardContent>
 						</Card>
 					)}
+
+					<ParticipantsCard
+						participants={participants}
+						maxPlayers={maxPlayers}
+						usernames={usernames}
+						currentUserId={user?.id}
+						organizerId={organizerId}
+						canManage={isOrganizer && status === "PLANNED"}
+						joinRequests={joinRequestsQuery.data}
+						busyKey={busy}
+						onKick={handleKick}
+						onDecide={handleDecide}
+					/>
 
 					<Card id="location" className="scroll-mt-24">
 						<CardHeader className="flex-row items-start justify-between gap-3 space-y-0 pb-3">
@@ -589,21 +679,14 @@ export default function RequestData() {
 					</Card>
 				</div>
 
-				<div className="space-y-6 lg:sticky lg:top-24 lg:self-start">
-					<ParticipantsCard
-						participants={participants}
-						maxPlayers={maxPlayers}
-						usernames={usernames}
-						currentUserId={user?.id}
-						organizerId={organizerId}
-						canManage={isOrganizer && status === "PLANNED"}
-						joinRequests={joinRequestsQuery.data}
-						busyKey={busy}
-						onKick={handleKick}
-						onDecide={handleDecide}
-					/>
-				</div>
+				{isDesktop && (
+					<div className="sticky top-24 h-[calc(100dvh-8rem)] min-h-[480px] self-start">
+						<ChatPanel {...chatProps} className="h-full" />
+					</div>
+				)}
 			</div>
+
+			{!isDesktop && <ChatSheet {...chatProps} open={chatOpen} onOpenChange={setChatOpen} />}
 
 			<RoundResultDialog
 				open={roundDialogOpen}
@@ -627,9 +710,6 @@ export default function RequestData() {
 			/>
 
 			<CornerWidgets>
-				{(isPlayer || user?.role === "ADMIN") && (
-					<MessageWidget targetId={request.id} mode="activity-request" label="Написать в заявку" />
-				)}
 				{!isOrganizer && organizerId && <ReportWidget responderId={organizerId} activityRequestId={request.id} />}
 			</CornerWidgets>
 		</div>

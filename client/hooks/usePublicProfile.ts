@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/apiClient";
 import { useSports } from "@/hooks/useSports";
 
+// Публичный профиль из GET /user?userIds=
 export interface CommonStatsDto {
 	id: string;
 	nickname: string;
@@ -9,6 +10,9 @@ export interface CommonStatsDto {
 	surname: string | null;
 	age: number;
 	registrationDate: string;
+	role?: "ADMIN" | "MODERATOR" | "USER";
+	isVerified?: boolean;
+	messagePolicy?: "NO_ONE" | "ONLY_FRIENDS" | "EVERYBODY";
 }
 
 export interface BestSportDto {
