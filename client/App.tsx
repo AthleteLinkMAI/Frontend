@@ -44,6 +44,7 @@ export const App = () => (
 		<TooltipProvider delayDuration={300}>
 			<Toaster />
 			<BrowserRouter
+				basename={import.meta.env.BASE_URL.replace(/\/$/, "")}
 				future={{
 					v7_startTransition: true,
 					v7_relativeSplatPath: true,

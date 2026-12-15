@@ -57,7 +57,7 @@ class Boundary extends Component<Props, State> {
 							Обновить страницу
 						</Button>
 						<Button variant="secondary" asChild>
-							<a href="/">
+							<a href={import.meta.env.BASE_URL}>
 								<Home />
 								На главную
 							</a>
