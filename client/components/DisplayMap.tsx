@@ -1,97 +1,68 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { MapPinOff } from "lucide-react";
+
 import { loadYmaps } from "@/lib/yandexMaps";
+import { cn } from "@/lib/utils";
 
 interface DisplayMapProps {
 	latitude: number;
 	longitude: number;
 	address: string;
-	height?: string;
+	className?: string;
 }
 
-export default function DisplayMap({
-	latitude,
-	longitude,
-	address,
-	height = "327px",
-}: DisplayMapProps) {
-	const mapContainer = useRef<HTMLDivElement>(null);
-	const mapInstance = useRef<any>(null);
-	const placemarkRef = useRef<any>(null);
+export const yandexMapsUrl = (latitude: number, longitude: number) =>
+	`https://yandex.ru/maps/?pt=${longitude},${latitude}&z=16&l=map`;
+
+export default function DisplayMap({ latitude, longitude, address, className }: DisplayMapProps) {
+	const container = useRef<HTMLDivElement>(null);
+	const [failed, setFailed] = useState(false);
 
 	useEffect(() => {
 		let cancelled = false;
+		let map: any = null;
 
 		loadYmaps()
 			.then((ymaps) => {
-				if (cancelled || !mapContainer.current || mapInstance.current) return;
-
-				const map = new ymaps.Map(mapContainer.current, {
-					center: [latitude, longitude],
-					zoom: 17,
-					controls: ["zoomControl", "fullscreenControl"],
-				});
-
-				const placemark = new ymaps.Placemark(
-					[latitude, longitude],
-					{
-						balloonContentHeader: "Место события",
-						balloonContentBody: address,
-						balloonContentFooter: `Координаты: ${latitude}, ${longitude}`,
-					},
-					{ preset: "islands#blueDotIcon" }
+				if (cancelled || !container.current) return;
+				map = new ymaps.Map(
+					container.current,
+					{ center: [latitude, longitude], zoom: 16, controls: ["zoomControl", "fullscreenControl"] },
+					{ suppressMapOpenBlock: true },
 				);
-
-				map.geoObjects.add(placemark);
-				placemark.balloon.open();
-
-				mapInstance.current = map;
-				placemarkRef.current = placemark;
+				// колесо мыши прокручивает страницу, а не масштаб карты
+				map.behaviors.disable("scrollZoom");
+				map.geoObjects.add(
+					new ymaps.Placemark(
+						[latitude, longitude],
+						{ hintContent: address, balloonContentBody: address },
+						{ preset: "islands#yellowDotIcon" },
+					),
+				);
 			})
-			.catch((e) => console.error(e));
+			.catch(() => {
+				if (!cancelled) setFailed(true);
+			});
 
 		return () => {
 			cancelled = true;
-			if (mapInstance.current) {
-				mapInstance.current.destroy();
-				mapInstance.current = null;
-			}
-			placemarkRef.current = null;
+			map?.destroy();
 		};
-	}, []);
-
-	// обновление координат без пересоздания карты
-	useEffect(() => {
-		if (!mapInstance.current) return;
-		const ymaps = (window as any).ymaps;
-		if (!ymaps) return;
-
-		mapInstance.current.setCenter([latitude, longitude], 17, { duration: 200 });
-
-		if (placemarkRef.current) {
-			placemarkRef.current.geometry.setCoordinates([latitude, longitude]);
-			placemarkRef.current.properties.set({
-				balloonContentBody: address,
-				balloonContentFooter: `Координаты: ${latitude}, ${longitude}`,
-			});
-		} else {
-			const placemark = new ymaps.Placemark(
-				[latitude, longitude],
-				{
-					balloonContentHeader: "Место события",
-					balloonContentBody: address,
-					balloonContentFooter: `Координаты: ${latitude}, ${longitude}`,
-				},
-				{ preset: "islands#blueDotIcon" }
-			);
-			mapInstance.current.geoObjects.add(placemark);
-			placemarkRef.current = placemark;
-		}
 	}, [latitude, longitude, address]);
 
-	return (
-		<div
-			ref={mapContainer}
-			style={{ width: "100%", height, borderRadius: "40px", overflow: "hidden" }}
-		/>
-	);
+	if (failed) {
+		return (
+			<div
+				className={cn(
+					"bg-grid flex h-56 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border text-sm text-muted-foreground",
+					className,
+				)}
+			>
+				<MapPinOff className="size-6" />
+				Карта сейчас недоступна
+			</div>
+		);
+	}
+
+	return <div ref={container} className={cn("h-72 w-full overflow-hidden rounded-2xl bg-secondary", className)} />;
 }
