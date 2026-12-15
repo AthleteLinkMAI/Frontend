@@ -75,11 +75,11 @@ export function useAuth() {
 	useEffect(() => {
 		const onLogout = () => {
 			tokenStorage.clear();
-			queryClient.setQueryData(["auth-user"], null);
+			queryClient.setQueryData(ME_QUERY_KEY, null);
 		};
 		window.addEventListener("auth:logout", onLogout);
 		return () => window.removeEventListener("auth:logout", onLogout);
-	}, [navigate, queryClient]);
+	}, [queryClient]);
 
 
 	const login = useCallback(
@@ -179,7 +179,8 @@ export function useAuth() {
 			nickname: string,
 			name: string | null,
 			surname: string | null,
-			birthdate: string
+			birthdate: string,
+			messagePolicy?: MessagePolicy,
 		) => {
 			await api.put<void>("user",
 				{
@@ -188,7 +189,7 @@ export function useAuth() {
 					"surname": surname,
 					"birthdate": birthdate,
 					// обязателен в profile-service — передаём текущую настройку пользователя
-					"messagePolicy": queryClient.getQueryData<User>(ME_QUERY_KEY)?.messagePolicy,
+					"messagePolicy": messagePolicy ?? queryClient.getQueryData<User>(ME_QUERY_KEY)?.messagePolicy,
 				});
 			await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
 		},
@@ -200,7 +201,6 @@ export function useAuth() {
 		tokenStorage.clear();
 		queryClient.setQueryData(ME_QUERY_KEY, null);
 		queryClient.invalidateQueries({queryKey: ME_QUERY_KEY});
-		console.log("Deleting account...");
 		navigate("/", { replace: true });
 	}, [queryClient, navigate]);
 

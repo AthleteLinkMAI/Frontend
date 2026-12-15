@@ -66,6 +66,12 @@ const KNOWN_MESSAGES: [RegExp, Translation][] = [
 	[/impossible to promote a user to an admin/i, "Назначить администратора нельзя"],
 	[/^user is banned/i, "Аккаунт заблокирован"],
 	[/^user not found/i, "Пользователь не найден"],
+	[/nickname already exists/i, "Этот никнейм уже занят"],
+	[/password must be at least 8/i, "Пароль должен быть не короче 8 символов"],
+	[/username must be between 3 and 30/i, "Никнейм — от 3 до 30 символов"],
+	[/invalid email format/i, "Некорректный адрес почты"],
+	[/invalid verification code/i, "Неверный код подтверждения"],
+	[/verification code has expired/i, "Срок действия кода истёк — запросите новый"],
 	[/session has ended/i, "Сессия завершилась — войдите снова"],
 ];
 
