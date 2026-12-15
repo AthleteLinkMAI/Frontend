@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+
 import { api } from "@/lib/apiClient";
-import { useAuth } from "@/hooks/useAuth";
+import type { Coords } from "@/lib/geo";
 
 export interface RequestItem {
 	id: string;
@@ -14,92 +15,40 @@ export interface RequestItem {
 	registrationOpen: boolean;
 	latitude: number;
 	longitude: number;
-	status?: string;
 }
 
 export interface ActiveRequestsParams {
 	sportId?: string | null;
 	startDate?: string | null;
 	endDate?: string | null;
-	radius?: number | null;
+	near?: Coords | null;
+	radiusMeters?: number;
 }
 
-function getPosition(): Promise<GeolocationPosition | null> {
-	return new Promise((resolve) => {
-		if (typeof navigator === "undefined" || !navigator.geolocation) {
-			return resolve(null);
-		}
-		navigator.geolocation.getCurrentPosition(
-			(pos) => resolve(pos),
-			() => resolve(null),
-			{ enableHighAccuracy: false, timeout: 5000, maximumAge: 60000 }
-		);
-	});
-}
+// Бэкенд ищет только в радиусе от точки; без геолокации берём радиус больше половины окружности Земли
+const WHOLE_EARTH_RADIUS_M = 20_100_000;
 
-function normalizeRequests(data: unknown): RequestItem[] {
-	if (!data) return [];
-	if (Array.isArray(data)) return data as RequestItem[];
-	if (typeof data === "object" && "content" in data) {
-		const content = (data as { content: RequestItem[] }).content;
-		return Array.isArray(content) ? content : [];
-	}
-	return [];
-}
-
-async function fetchActiveRequests(
-	params: ActiveRequestsParams
-): Promise<RequestItem[]> {
-	let latitude = 0;
-	let longitude = 0;
-
-	try {
-		const geo = await getPosition();
-		if (geo) {
-			latitude = geo.coords.latitude;
-			longitude = geo.coords.longitude;
-		}
-	} catch {
-		// игнорируем — работаем без геолокации
-	}
-
+async function fetchActiveRequests(params: ActiveRequestsParams): Promise<RequestItem[]> {
 	const search = new URLSearchParams({
-		lat: String(latitude),
-		lon: String(longitude),
+		lat: String(params.near?.lat ?? 0),
+		lon: String(params.near?.lon ?? 0),
+		radius: String(params.near ? (params.radiusMeters ?? 10_000) : WHOLE_EARTH_RADIUS_M),
 	});
+	if (params.sportId) search.set("sportId", params.sportId);
+	if (params.startDate) search.set("startDate", params.startDate);
+	if (params.endDate) search.set("endDate", params.endDate);
 
-	// radius: null → без ограничения (не передаём)
-	if (params.radius != null) {
-		search.set("radius", String(params.radius));
-	}
-	else {
-		search.set("radius", "50000000000000");
-	}
-
-	if (params.sportId) {
-		search.set("sportId", params.sportId);
-	}
-
-	if (params.startDate) {
-		search.set("startDate", params.startDate);
-	}
-
-	if (params.endDate) {
-		search.set("endDate", params.endDate);
-	}
-
-	const data = await api.get<unknown>(`requests?${search.toString()}`);
-	return normalizeRequests(data);
+	const data = await api.get<RequestItem[] | { content?: RequestItem[] }>(`requests?${search.toString()}`);
+	if (Array.isArray(data)) return data;
+	return Array.isArray(data?.content) ? data.content : [];
 }
 
-export function useActiveRequests(params: ActiveRequestsParams = {}) {
-	const { user, isLoading: isAuthLoading } = useAuth();
-
+export function useActiveRequests(params: ActiveRequestsParams = {}, enabled = true) {
 	return useQuery({
 		queryKey: ["requests", "active", params],
 		queryFn: () => fetchActiveRequests(params),
-		enabled: !isAuthLoading && !!user,
+		enabled,
 		staleTime: 30_000,
-		retry: false,
+		placeholderData: (previous) => previous,
 	});
 }
