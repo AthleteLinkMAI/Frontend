@@ -117,3 +117,28 @@ export function usePlayerMatches(userId: string | undefined) {
 		staleTime: 60_000,
 	});
 }
+
+export interface PlayerSportDetails {
+	sportId: string;
+	roundsPlayed: number;
+	wins: number;
+	losses: number;
+	draws: number;
+	score: number;
+	leaderboardPlace: number;
+	rank: RankDto;
+}
+
+// null — игрок ещё не играл в этот вид спорта
+export function usePlayerSportDetails(userId: string | undefined, sportId: string | null) {
+	return useQuery({
+		queryKey: ["player-stats", userId, "sport", sportId],
+		queryFn: () =>
+			orEmpty(
+				api.get<PlayerSportDetails>(`players/${userId}/sports/${encodeURIComponent(sportId!)}`).then((r) => r ?? null),
+				null,
+			),
+		enabled: !!userId && !!sportId,
+		staleTime: 60_000,
+	});
+}

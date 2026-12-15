@@ -1,209 +1,331 @@
-import { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { useLeaderboard, type LeaderboardEntry } from "@/hooks/useLeaderboard";
-import { useSports } from "@/hooks/useSports";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { AlertTriangle, Compass, Crown, Trophy } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Callout } from "@/components/common/Callout";
+import { EmptyState } from "@/components/common/EmptyState";
+import { PageHeader } from "@/components/common/PageHeader";
+import { Chip } from "@/components/common/Segmented";
+import { RankBadge, RankEmblem } from "@/components/common/badges";
+import { UserAvatar } from "@/components/common/UserAvatar";
+import { useAuth } from "@/hooks/useAuth";
+import { useLeaderboard, type LeaderboardEntry } from "@/hooks/useLeaderboard";
+import { usePlayerSportDetails } from "@/hooks/usePublicProfile";
+import { useSports } from "@/hooks/useSports";
+import { errorMessage } from "@/lib/errors";
+import { plural } from "@/lib/format";
+import { isOpenEndedMax, RANK_ORDER, RANKS } from "@/lib/ranks";
+import { sportEmoji } from "@/lib/sports";
+import { cn } from "@/lib/utils";
+
+const winRate = (e: Pick<LeaderboardEntry, "wins" | "losses" | "draws">) => {
+	const total = e.wins + e.losses + e.draws;
+	return total ? Math.round((e.wins / total) * 100) : 0;
+};
 
 export default function Leaderboard() {
-	const navigate = useNavigate();
+	const { user } = useAuth();
+	const { data: sports = [], isPending: sportsLoading } = useSports();
+	const [params, setParams] = useSearchParams();
+	const requested = params.get("sport");
+	const sportId = sports.find((s) => s.id === requested)?.id ?? sports[0]?.id ?? null;
 
-	const { data: sports = [], isLoading: isSportsLoading } = useSports();
-	const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
-	const [showSportDropdown, setShowSportDropdown] = useState(false);
+	const board = useLeaderboard(sportId);
+	const mine = usePlayerSportDetails(user?.id, sportId);
+	const entries = board.entries;
+	const podium = entries.slice(0, 3);
+	const myEntry = entries.find((e) => e.userId === user?.id);
 
-	const sportDropdownRef = useRef<HTMLDivElement>(null);
-
-	// Автовыбор первого спорта
+	const sentinel = useRef<HTMLDivElement>(null);
+	const { hasNextPage, isFetchingNextPage, fetchNextPage } = board;
 	useEffect(() => {
-		if (!selectedSportId && sports.length > 0) {
-			setSelectedSportId(sports[0].id);
-		}
-	}, [sports, selectedSportId]);
-
-	// Закрытие дропдауна по клику вне
-	useEffect(() => {
-		const handleClickOutside = (event: MouseEvent) => {
-			if (
-				sportDropdownRef.current &&
-				!sportDropdownRef.current.contains(event.target as Node)
-			) {
-				setShowSportDropdown(false);
-			}
-		};
-		document.addEventListener("mousedown", handleClickOutside);
-		return () => document.removeEventListener("mousedown", handleClickOutside);
-	}, []);
-
-	const {
-		entries: allEntries,
-		fetchNextPage,
-		hasNextPage,
-		isFetchingNextPage,
-		isLoading: isLeaderboardLoading,
-	} = useLeaderboard(selectedSportId);
-
-	const selectedSport = sports.find((s) => s.id === selectedSportId);
-
-	// ------------------------------------------------------------------
-	// Бесконечная прокрутка
-	// ------------------------------------------------------------------
-	const scrollContainerRef = useRef<HTMLDivElement>(null);
-	const sentinelRef = useRef<HTMLDivElement>(null);
-
-	// IntersectionObserver для подгрузки следующей страницы
-	useEffect(() => {
-		const sentinel = sentinelRef.current;
-		if (!sentinel) return;
-
+		const el = sentinel.current;
+		if (!el) return;
 		const observer = new IntersectionObserver(
-			(entries) => {
-				if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage) {
-					fetchNextPage();
-				}
+			([entry]) => {
+				if (entry.isIntersecting && hasNextPage && !isFetchingNextPage) void fetchNextPage();
 			},
-			{ root: scrollContainerRef.current, rootMargin: "200px" }
+			{ rootMargin: "300px" },
 		);
-
-		observer.observe(sentinel);
+		observer.observe(el);
 		return () => observer.disconnect();
 	}, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
+	const selectSport = (id: string) => setParams({ sport: id }, { replace: true });
+
+	const scrollToMe = () =>
+		document.getElementById(`row-${user?.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+	let content: ReactNode;
+	if (sportsLoading || board.isLoading) {
+		content = (
+			<div className="space-y-2">
+				{Array.from({ length: 6 }, (_, i) => (
+					<Skeleton key={i} className="h-16 rounded-2xl" />
+				))}
+			</div>
+		);
+	} else if (board.isError) {
+		content = (
+			<Callout variant="destructive" icon={<AlertTriangle />} title="Не удалось загрузить рейтинг">
+				<p>{errorMessage(board.error)}</p>
+				<Button variant="link" size="sm" className="mt-1" onClick={() => board.refetch()}>
+					Повторить
+				</Button>
+			</Callout>
+		);
+	} else if (entries.length === 0) {
+		content = (
+			<div className="surface">
+				<EmptyState
+					icon={<Trophy />}
+					title="Рейтинг пока пуст"
+					description={`Никто ещё не завершил игру в «${sportId ?? ""}». Сыграйте первым — и займите вершину.`}
+					action={
+						<Button asChild>
+							<Link to={sportId ? `/requests?sport=${encodeURIComponent(sportId)}` : "/requests"}>
+								<Compass />
+								Найти игру
+							</Link>
+						</Button>
+					}
+				/>
+			</div>
+		);
+	} else {
+		content = (
+			<>
+				{podium.length > 0 && <Podium entries={podium} currentUserId={user?.id} />}
+				<div className="surface overflow-hidden">
+					<div className="hidden grid-cols-[56px_minmax(0,1fr)_120px_120px_90px] items-center gap-3 border-b border-border px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground md:grid">
+						<span>Место</span>
+						<span>Игрок</span>
+						<span>Ранг</span>
+						<span className="text-right" title="Победы · ничьи · поражения">В · Н · П</span>
+						<span className="text-right">Очки</span>
+					</div>
+					<ol>
+						{entries.map((entry) => (
+							<Row key={entry.userId} entry={entry} isMe={entry.userId === user?.id} />
+						))}
+					</ol>
+					<div ref={sentinel} className="h-px" />
+					{hasNextPage && (
+						<div className="border-t border-border p-3">
+							<Button variant="ghost" className="w-full" onClick={() => fetchNextPage()} loading={isFetchingNextPage}>
+								Показать ещё
+							</Button>
+						</div>
+					)}
+				</div>
+			</>
+		);
+	}
 
 	return (
-		<div className="overflow-y-auto">
-			<div className="flex">
-				<div className="flex-1 p-7">
+		<div className="animate-fade-in-up">
+			<PageHeader
+				eyebrow="Рейтинг"
+				title="Лучшие игроки"
+				description="Очки начисляются за победы и списываются за поражения. Все начинают с 1000 очков — ранга «Золото»."
+			/>
 
-					<div className="rounded-[10px] bg-[#797777]/50 p-8 min-h-[918px] relative">
-						
-						{/* Заголовок + выбор спорта */}
-						<div className="flex gap-4 mb-12">
-							<div className="relative" ref={sportDropdownRef}>
-								<button
-									onClick={() => setShowSportDropdown(!showSportDropdown)}
-									className="w-[380px] h-[76px] rounded-[20px] border-[2.6px] border-black bg-[#D9D9D9]/40 flex items-center justify-center px-6 relative"
-								>
-									<span className="text-white text-[32px] font-light">
-										{selectedSport?.name ?? "Выберите спорт"}
-									</span>
-								</button>
-
-								{showSportDropdown && (
-									<div className="absolute top-[88px] left-0 w-[380px] bg-[#2a2a2a] border-[2.6px] border-black rounded-[20px] shadow-lg z-50 max-h-[400px] overflow-y-auto">
-										{sports.map((sport) => (
-											<button
-												key={sport.id}
-												onClick={() => {
-													setSelectedSportId(sport.id);
-													setShowSportDropdown(false);
-												}}
-												className={`w-full px-6 py-4 text-left text-white text-[20px] font-light hover:bg-[#3a3a3a] transition-colors border-b border-white/20 last:border-b-0 ${
-													selectedSportId === sport.id ? "bg-[#3a3a3a]" : ""
-												}`}
-											>
-												{sport.name}
-											</button>
-										))}
-									</div>
-								)}
-							</div>
-						</div>
-
-						{/* Список лидерборда */}
-						<div
-							ref={scrollContainerRef}
-							className="space-y-3 pr-2 max-h-[700px] overflow-y-auto custom-scrollbar"
-						>
-							{isLeaderboardLoading && (
-								<p className="text-white text-center py-8">Загрузка лидерборда...</p>
-							)}
-
-							{!isLeaderboardLoading && allEntries.length === 0 && (
-								<p className="text-white/60 text-center py-8">
-									Нет данных для этого спорта.
-								</p>
-							)}
-
-							{allEntries.map((player) => (
-								<div
-									key={player.userId}
-									onClick={() => navigate(`/user/${player.userId}`)}
-									className="flex items-center gap-3 h-[78px] cursor-pointer hover:opacity-90 transition-opacity"
-								>
-									<div className="w-[81px] h-[76px] flex items-center justify-center rounded-[20px] border-[2.6px] border-black bg-[#D9D9D9]/20 flex-shrink-0">
-										<span className="text-[#D9D9D9]/50 text-2xl font-bold">
-											{player.place}
-										</span>
-									</div>
-
-									<div className="flex-1 flex items-center gap-4 h-[78px] rounded-[20px] border-[1.5px] border-black bg-gradient-to-r from-[#4F0A0A] to-[#780000] px-4">
-										<div className="w-[40px] h-[36px] rounded-full flex-shrink-0 bg-[#5A0A0A] flex items-center justify-center text-white font-bold">
-											{player.nickname?.[0] ?? "?"}
-										</div>
-
-										<div className="min-w-[141px]">
-											<p className="text-white text-[14px] font-bold leading-tight [text-shadow:_1px_1px_0_rgb(0_0_0)]">
-												{player.nickname}
-											</p>
-										</div>
-
-										<div className="flex-1 min-w-[229px] flex flex-col justify-center">
-											<p
-												className="text-[16px] font-extrabold leading-tight tracking-wide uppercase"
-												style={{
-													background:
-														player.rank.name === "GOLD"
-															? "linear-gradient(180deg, #FFD700 0%, #FFA500 50%, #FF8C00 100%)"
-															: player.rank.name === "SILVER"
-															? "linear-gradient(180deg, #E0E0E0 0%, #B0B0B0 50%, #808080 100%)"
-															: "linear-gradient(180deg, #CD7F32 0%, #A0522D 50%, #6B3E1F 100%)",
-													WebkitBackgroundClip: "text",
-													WebkitTextFillColor: "transparent",
-													backgroundClip: "text",
-													filter: "drop-shadow(1px 1px 1px rgba(0,0,0,0.8))",
-												}}
-											>
-												{player.rank.name}
-											</p>
-											<p className="text-white text-[12px] font-bold leading-tight [text-shadow:_1px_1px_0_rgb(0_0_0)] mt-0.5">
-												Очки: {player.score}
-											</p>
-										</div>
-
-										<div className="text-right text-white text-[11px] leading-tight min-w-[80px]">
-											<p className="text-green-400">W: {player.wins}</p>
-											<p className="text-red-400">L: {player.losses}</p>
-											<p className="text-yellow-400">D: {player.draws}</p>
-										</div>
-									</div>
-								</div>
-							))}
-
-							{hasNextPage && (
-								<div
-									ref={sentinelRef}
-									className="h-10 flex items-center justify-center text-white/50 text-sm"
-								>
-									{isFetchingNextPage ? "Загрузка..." : "Прокрутите вниз"}
-								</div>
-							)}
-
-							{!hasNextPage && allEntries.length > 0 && (
-								<div className="h-10 flex items-center justify-center text-white/30 text-sm">
-									Это все участники
-								</div>
-							)}
-						</div>
-					</div>
-				</div>
+			<div className="-mx-4 mb-5 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:px-0">
+				{sportsLoading
+					? Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-9 w-28 rounded-full" />)
+					: sports.map((s) => (
+							<Chip key={s.id} active={s.id === sportId} onClick={() => selectSport(s.id)}>
+								<span aria-hidden>{sportEmoji(s.name)}</span>
+								{s.name}
+							</Chip>
+						))}
 			</div>
 
-			<style>{`
-				.custom-scrollbar::-webkit-scrollbar { width: 6px; }
-				.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
-				.custom-scrollbar::-webkit-scrollbar-thumb { background: #5D5D5D; border-radius: 40px; }
-				.custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #7D7D7D; }
-			`}</style>
+			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+				<div className="min-w-0 space-y-4">{content}</div>
+
+				<aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+					<MyStanding
+						loading={mine.isPending && !!user}
+						details={mine.data ?? null}
+						sportId={sportId}
+						canScroll={!!myEntry}
+						onScroll={scrollToMe}
+					/>
+					<RankLadder />
+				</aside>
+			</div>
+		</div>
+	);
+}
+
+function Podium({ entries, currentUserId }: { entries: LeaderboardEntry[]; currentUserId?: string }) {
+	// 2 — 1 — 3: победитель в центре
+	const order = [entries[1], entries[0], entries[2]].filter(Boolean);
+	const medal = ["from-zinc-300/25", "from-primary/30", "from-orange-400/20"];
+	const width = ["max-w-[220px]", "max-w-md", "max-w-2xl"][order.length - 1];
+	return (
+		<div
+			className={cn("mx-auto grid w-full items-end gap-2 sm:gap-4", width)}
+			style={{ gridTemplateColumns: `repeat(${order.length}, minmax(0, 1fr))` }}
+		>
+			{order.map((entry) => {
+				const first = entry.place === 1;
+				const styleIndex = entry.place === 1 ? 1 : entry.place === 2 ? 0 : 2;
+				return (
+					<Link
+						key={entry.userId}
+						to={entry.userId === currentUserId ? "/profile" : `/user/${entry.userId}`}
+						className={cn(
+							"surface surface-interactive relative flex flex-col items-center overflow-hidden bg-gradient-to-b to-transparent px-2 pb-4 text-center sm:px-4",
+							medal[styleIndex],
+							first ? "gold-glow pt-6 sm:pt-8" : "pt-4 sm:pt-5",
+						)}
+					>
+						{first && <Crown className="absolute left-1/2 top-2 size-5 -translate-x-1/2 text-primary" />}
+						<div className="relative">
+							<UserAvatar seed={entry.userId} name={entry.nickname} size={first ? "lg" : "md"} />
+							<span
+								className={cn(
+									"absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full text-xs font-bold ring-2 ring-background",
+									first ? "bg-primary text-primary-foreground" : "bg-secondary text-foreground",
+								)}
+							>
+								{entry.place}
+							</span>
+						</div>
+						<p className="mt-3 w-full truncate text-sm font-semibold">@{entry.nickname || "игрок"}</p>
+						<p className={cn("font-display font-semibold tabular-nums", first ? "text-2xl text-primary" : "text-lg")}>
+							{entry.score}
+						</p>
+						<p className="text-[11px] text-muted-foreground">{winRate(entry)}% побед</p>
+					</Link>
+				);
+			})}
+		</div>
+	);
+}
+
+function Row({ entry, isMe }: { entry: LeaderboardEntry; isMe: boolean }) {
+	return (
+		<li id={`row-${entry.userId}`} className="border-b border-border/60 last:border-b-0">
+			<Link
+				to={isMe ? "/profile" : `/user/${entry.userId}`}
+				className={cn(
+					"grid grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary/60 md:grid-cols-[56px_minmax(0,1fr)_120px_120px_90px]",
+					isMe && "bg-primary/[0.07] hover:bg-primary/10",
+				)}
+			>
+				<span
+					className={cn(
+						"font-display text-base font-semibold tabular-nums",
+						entry.place <= 3 ? "text-primary" : "text-muted-foreground",
+					)}
+				>
+					#{entry.place}
+				</span>
+				<span className="flex min-w-0 items-center gap-3">
+					<UserAvatar seed={entry.userId} name={entry.nickname} size="sm" />
+					<span className="min-w-0">
+						<span className="flex items-center gap-2">
+							<span className="truncate text-sm font-semibold">@{entry.nickname || "игрок"}</span>
+							{isMe && <Badge variant="solid" className="px-2 py-0 text-[10px]">Вы</Badge>}
+						</span>
+						<span className="block text-xs text-muted-foreground md:hidden">
+							{entry.wins} {plural(entry.wins, ["победа", "победы", "побед"])} · {winRate(entry)}%
+						</span>
+					</span>
+				</span>
+				<span className="hidden md:block">
+					<RankBadge rank={entry.rank.name} />
+				</span>
+				<span className="hidden text-right text-sm tabular-nums text-muted-foreground md:block">
+					<span className="text-success">{entry.wins}</span> · {entry.draws} ·{" "}
+					<span className="text-destructive">{entry.losses}</span>
+				</span>
+				<span className="text-right font-display text-base font-semibold tabular-nums">{entry.score}</span>
+			</Link>
+		</li>
+	);
+}
+
+interface MyStandingProps {
+	loading: boolean;
+	details: { leaderboardPlace: number; score: number; rank: { name: string }; wins: number; roundsPlayed: number } | null;
+	sportId: string | null;
+	canScroll: boolean;
+	onScroll: () => void;
+}
+
+function MyStanding({ loading, details, sportId, canScroll, onScroll }: MyStandingProps) {
+	if (loading) return <Skeleton className="h-36 rounded-2xl" />;
+	if (!details) {
+		return (
+			<div className="surface p-4">
+				<p className="text-sm font-semibold">Вас пока нет в рейтинге</p>
+				<p className="mt-1 text-sm text-muted-foreground">
+					Сыграйте в «{sportId}», чтобы получить место и ранг.
+				</p>
+				<Button asChild size="sm" className="mt-3 w-full">
+					<Link to={sportId ? `/requests?sport=${encodeURIComponent(sportId)}` : "/requests"}>
+						<Compass />
+						Найти игру
+					</Link>
+				</Button>
+			</div>
+		);
+	}
+	return (
+		<div className="surface p-4">
+			<p className="text-xs font-semibold uppercase tracking-[0.14em] text-primary">Ваше место</p>
+			<div className="mt-3 flex items-center gap-3">
+				<RankEmblem rank={details.rank.name} className="size-12" />
+				<div>
+					<p className="font-display text-2xl font-semibold tabular-nums">#{details.leaderboardPlace}</p>
+					<p className="text-sm text-muted-foreground">
+						{details.score} {plural(details.score, ["очко", "очка", "очков"])} · {details.wins}{" "}
+						{plural(details.wins, ["победа", "победы", "побед"])}
+					</p>
+				</div>
+			</div>
+			{canScroll && (
+				<Button variant="secondary" size="sm" className="mt-3 w-full" onClick={onScroll}>
+					Показать в таблице
+				</Button>
+			)}
+		</div>
+	);
+}
+
+function RankLadder() {
+	const ladder = useMemo(
+		() =>
+			RANK_ORDER.map((name, i) => {
+				const next = RANK_ORDER[i + 1];
+				const max = next ? RANKS[next].min - 1 : null;
+				return { name, ...RANKS[name], max };
+			}).reverse(),
+		[],
+	);
+	return (
+		<div className="surface p-4">
+			<p className="mb-3 text-sm font-semibold">Ранги</p>
+			<ul className="space-y-2">
+				{ladder.map((rank) => (
+					<li key={rank.name} className="flex items-center gap-3 text-sm">
+						<img src={rank.emblem} alt="" className="size-7 object-contain" draggable={false} />
+						<span className="flex-1 font-medium" style={{ color: rank.color }}>
+							{rank.label}
+						</span>
+						<span className="tabular-nums text-muted-foreground">
+							{rank.max == null || isOpenEndedMax(rank.max) ? `${rank.min}+` : `${rank.min}–${rank.max}`}
+						</span>
+					</li>
+				))}
+			</ul>
 		</div>
 	);
 }
