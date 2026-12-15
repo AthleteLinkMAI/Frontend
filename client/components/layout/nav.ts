@@ -46,7 +46,7 @@ export const PLAYER_NAV: NavItem[] = [
 		to: "/profile",
 		label: "Профиль",
 		icon: UserRound,
-		match: (p) => p.startsWith("/profile") || p.startsWith("/user/"),
+		match: (p) => p.startsWith("/profile"),
 	},
 	{
 		to: "/settings",

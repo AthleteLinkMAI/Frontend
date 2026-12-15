@@ -65,6 +65,7 @@ const KNOWN_MESSAGES: [RegExp, Translation][] = [
 	[/impossible to ban an admin/i, "Администратора нельзя заблокировать"],
 	[/impossible to promote a user to an admin/i, "Назначить администратора нельзя"],
 	[/^user is banned/i, "Аккаунт заблокирован"],
+	[/^user not found/i, "Пользователь не найден"],
 	[/session has ended/i, "Сессия завершилась — войдите снова"],
 ];
 

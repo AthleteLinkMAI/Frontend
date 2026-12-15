@@ -17,4 +17,4 @@ export const ROUND_STATUS: Record<GameResultStatus, { label: string; variant: Ba
 };
 
 export const formatRatingChange = (value: number | null | undefined) =>
-	value == null ? "" : value > 0 ? `+${value}` : String(value);
+	value == null ? "" : value > 0 ? `+${value}` : value < 0 ? `−${Math.abs(value)}` : "0";

@@ -49,15 +49,17 @@ export interface RoundResultDetailsDto {
 	players: PlayerResultDto[];
 }
 
+export async function fetchRequestDetail(id: string): Promise<RequestDetail> {
+	const data = await api.get<RequestDetail>(`requests/${id}`);
+	return { ...data, participants: data.participants ?? [] };
+}
+
 export function useRequestDetail(id: string) {
 	const { user } = useAuth();
 
 	return useQuery({
 		queryKey: ["request", id],
-		queryFn: async () => {
-			const data = await api.get<RequestDetail>(`requests/${id}`);
-			return { ...data, participants: data.participants ?? [] };
-		},
+		queryFn: () => fetchRequestDetail(id),
 		enabled: !!id && !!user,
 		// пока игра не завершена, состав и статус меняют другие игроки — подтягиваем изменения
 		refetchInterval: (query) => {
