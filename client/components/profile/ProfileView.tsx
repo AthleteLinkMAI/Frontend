@@ -126,7 +126,7 @@ function ProfileHero({ common, isSelf, actions }: { common: CommonStatsDto; isSe
 		<section className="surface relative overflow-hidden p-5 sm:p-8">
 			<div aria-hidden className="pointer-events-none absolute -right-20 -top-28 size-80 rounded-full bg-primary/10 blur-3xl" />
 			<div className="relative flex flex-col gap-5 sm:flex-row sm:items-center">
-				<UserAvatar seed={common.id} name={fullName || common.nickname} size="xl" className="ring-4" />
+				<UserAvatar seed={common.id} name={common.nickname} size="xl" className="ring-4" />
 				<div className="min-w-0 flex-1">
 					<div className="flex flex-wrap items-center gap-2">
 						<h1 className="break-words font-display text-2xl font-semibold leading-tight sm:text-3xl">
