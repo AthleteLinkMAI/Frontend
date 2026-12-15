@@ -21,8 +21,8 @@ type Filter = "ALL" | Violation;
 
 function Stat({ label, value, accent }: { label: string; value: number; accent?: boolean }) {
 	return (
-		<div className="surface p-4">
-			<p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{label}</p>
+		<div className="surface p-3 sm:p-4">
+			<p className="text-[10px] font-medium text-muted-foreground sm:text-xs sm:uppercase sm:tracking-wider">{label}</p>
 			<p className={cn("mt-1 font-display text-2xl font-semibold tabular-nums", accent && "text-primary")}>{value}</p>
 		</div>
 	);
