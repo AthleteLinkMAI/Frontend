@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/apiClient";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiStatus } from "@/lib/errors";
 
 export type ChatKind = "request" | "private";
 
@@ -70,8 +70,11 @@ export function useChat(kind: ChatKind, targetId: string | undefined, enabled = 
 		queryKey: ["chat", kind, targetId],
 		queryFn: () => latestPage(kind, targetId!),
 		enabled: enabled && !!targetId,
-		// доступ может появиться позже (например, после принятия в игру) — проверяем реже
-		refetchInterval: (query) => (query.state.status === "error" ? 10_000 : 3_000),
+		// 403 у участника — чат ещё не получил событие о нём, доступ появится через секунды; прочие ошибки проверяем реже
+		refetchInterval: (query) => {
+			if (query.state.status !== "error") return 3_000;
+			return isApiStatus(query.state.error, 403) ? 3_000 : 10_000;
+		},
 		refetchOnWindowFocus: true,
 		retry: false,
 		staleTime: 0,

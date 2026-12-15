@@ -27,13 +27,15 @@ interface RequestTileProps {
 	distance?: number | null;
 	showStatus?: boolean;
 	organizer?: boolean;
+	// Карточка без ссылки — для предпросмотра в форме
+	preview?: boolean;
 	index?: number;
 	className?: string;
 }
 
 const FINISHED = new Set(["COMPLETED", "CANCELLED", "FROZEN"]);
 
-export function RequestTile({ request, distance, showStatus, organizer, index = 0, className }: RequestTileProps) {
+export function RequestTile({ request, distance, showStatus, organizer, preview, index = 0, className }: RequestTileProps) {
 	const max = Math.max(1, request.maxPlayers ?? 1);
 	const current = Math.min(Math.max(0, request.currentPlayers ?? 0), max);
 	const free = max - current;
@@ -46,21 +48,21 @@ export function RequestTile({ request, distance, showStatus, organizer, index = 
 	else if (free === 0) seats = "Мест нет";
 	else seats = `Осталось ${free} ${plural(free, ["место", "места", "мест"])}`;
 
-	return (
-		<Link
-			to={`/requests/${request.id}`}
-			style={style}
-			className={cn(
-				"surface surface-interactive group flex animate-fade-in-up flex-col p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:p-5",
-				finished && "opacity-80 hover:opacity-100",
-				className,
-			)}
-		>
+	const classes = cn(
+		"surface group flex flex-col p-4 sm:p-5",
+		!preview &&
+			"surface-interactive animate-fade-in-up focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+		finished && "opacity-80 hover:opacity-100",
+		className,
+	);
+
+	const body = (
+		<>
 			<div className="flex items-start gap-3">
 				<SportIcon sport={request.sportName} />
 				<div className="min-w-0 flex-1">
 					<p className="truncate text-xs font-medium text-muted-foreground">{request.sportName}</p>
-					<h3 className="mt-0.5 line-clamp-2 break-words font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
+					<h3 className={cn("mt-0.5 line-clamp-2 break-words font-semibold leading-snug text-foreground transition-colors", !preview && "group-hover:text-primary")}>
 						{request.title}
 					</h3>
 				</div>
@@ -115,6 +117,14 @@ export function RequestTile({ request, distance, showStatus, organizer, index = 
 					indicatorClassName={finished ? "bg-none bg-muted-foreground/50" : undefined}
 				/>
 			</div>
+		</>
+	);
+
+	if (preview) return <div className={classes}>{body}</div>;
+
+	return (
+		<Link to={`/requests/${request.id}`} style={style} className={classes}>
+			{body}
 		</Link>
 	);
 }

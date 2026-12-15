@@ -8,7 +8,7 @@ import { Spinner } from "@/components/common/Spinner";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { MAX_MESSAGE_LENGTH, useChat, type ChatKind, type ChatMessage } from "@/hooks/useChat";
 import { useUserNames } from "@/hooks/useUserNames";
-import { errorMessage } from "@/lib/errors";
+import { errorMessage, isApiStatus } from "@/lib/errors";
 import { formatDay, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -193,6 +193,18 @@ export function ChatPanel({
 					<Skeleton className="h-10 w-2/3 rounded-2xl" />
 					<Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
 					<Skeleton className="h-16 w-3/4 rounded-2xl" />
+				</div>
+			);
+		}
+		// Участника добавляют в чат асинхронно — сразу после создания игры или принятия доступ может ещё не появиться
+		if (chat.error && rows.length === 0 && kind === "request" && isApiStatus(chat.error, 403)) {
+			return (
+				<div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+					<Spinner className="size-6" />
+					<p className="max-w-xs text-sm text-foreground/90">Подключаем вас к чату игры…</p>
+					<p className="max-w-xs text-xs text-muted-foreground">
+						Обычно это занимает пару секунд после создания игры или принятия в неё.
+					</p>
 				</div>
 			);
 		}
