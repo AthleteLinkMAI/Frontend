@@ -28,7 +28,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { PasswordInput } from "@/components/common/PasswordInput";
 import { Spinner } from "@/components/common/Spinner";
 import { UserAvatar } from "@/components/common/UserAvatar";
-import { useAuth, type MessagePolicy, type User } from "@/hooks/useAuth";
+import { ME_QUERY_KEY, useAuth, type MessagePolicy, type User } from "@/hooks/useAuth";
 import {
 	describeDevice,
 	SESSIONS_QUERY_KEY,
@@ -38,6 +38,7 @@ import {
 	type Session,
 } from "@/hooks/useSessions";
 import { api } from "@/lib/apiClient";
+import { isEmailVerified, rememberEmailVerified } from "@/lib/emailVerification";
 import { errorMessage, isApiStatus } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -58,6 +59,8 @@ const POLICIES: { value: MessagePolicy; title: string; description: string; icon
 ];
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Коды подтверждения в auth-service — 6 символов из A–Z и 0–9
+const normalizeCode = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
 const today = () => new Date().toISOString().slice(0, 10);
 const scrollTo = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
@@ -347,7 +350,10 @@ function PrivacySection({ user }: { user: User }) {
 }
 
 function EmailSection({ user }: { user: User }) {
-	const { changeEmail, refetchUser } = useAuth();
+	const { changeEmail } = useAuth();
+	const queryClient = useQueryClient();
+	const [verifiedHere, setVerifiedHere] = useState(false);
+	const verified = verifiedHere || isEmailVerified(user.id, user.isVerified);
 	const [codeSent, setCodeSent] = useState(false);
 	const [code, setCode] = useState("");
 	const [sending, setSending] = useState(false);
@@ -367,8 +373,12 @@ function EmailSection({ user }: { user: User }) {
 			if (isApiStatus(err, 409)) {
 				setCodeSent(true);
 				toast.info("Код уже отправлен", { description: "Проверьте почту — письмо могло попасть в спам." });
+			} else if (isApiStatus(err, 400)) {
+				rememberEmailVerified(user.id);
+				setVerifiedHere(true);
+				toast.info("Почта уже подтверждена");
 			} else {
-				toast.error("Не удалось отправить код", { description: errorMessage(err, undefined, { 400: "Почта уже подтверждена" }) });
+				toast.error("Не удалось отправить код", { description: errorMessage(err) });
 			}
 		} finally {
 			setSending(false);
@@ -381,10 +391,11 @@ function EmailSection({ user }: { user: User }) {
 		setVerifying(true);
 		try {
 			await api.post<void>("verification/email", code);
+			rememberEmailVerified(user.id);
+			setVerifiedHere(true);
 			toast.success("Почта подтверждена");
 			setCodeSent(false);
 			setCode("");
-			await refetchUser();
 		} catch (err) {
 			toast.error("Не удалось подтвердить почту", {
 				description: errorMessage(err, undefined, { 400: "Неверный или устаревший код", 404: "Сначала запросите код" }),
@@ -401,9 +412,12 @@ function EmailSection({ user }: { user: User }) {
 		setSavingEmail(true);
 		try {
 			await changeEmail(next);
+			// profile-service узнаёт о новой почте через Kafka с задержкой — обновляем кэш сразу
+			rememberEmailVerified(user.id, false);
+			setVerifiedHere(false);
+			queryClient.setQueryData<User | null>(ME_QUERY_KEY, (prev) => (prev ? { ...prev, email: next, isVerified: false } : prev));
 			toast.success("Почта изменена", { description: "Используйте новый адрес для входа и подтвердите его." });
 			setEditing(false);
-			await refetchUser();
 		} catch (err) {
 			toast.error("Не удалось изменить почту", {
 				description: errorMessage(err, undefined, { 409: "Эта почта уже привязана к другому аккаунту", 400: "Некорректный адрес почты" }),
@@ -420,7 +434,7 @@ function EmailSection({ user }: { user: User }) {
 					<div className="min-w-0">
 						<p className="truncate font-medium">{user.email}</p>
 						<p className="mt-1">
-							{user.isVerified ? (
+							{verified ? (
 								<Badge variant="success">
 									<BadgeCheck />
 									Подтверждена
@@ -431,7 +445,7 @@ function EmailSection({ user }: { user: User }) {
 						</p>
 					</div>
 					<div className="flex flex-wrap gap-2">
-						{!user.isVerified && (
+						{!verified && (
 							<Button variant="secondary" size="sm" onClick={sendCode} loading={sending}>
 								{codeSent ? "Отправить код ещё раз" : "Подтвердить почту"}
 							</Button>
@@ -451,17 +465,18 @@ function EmailSection({ user }: { user: User }) {
 					</div>
 				</div>
 
-				{codeSent && !user.isVerified && (
+				{codeSent && !verified && (
 					<form onSubmit={verify} className="flex flex-col gap-2 sm:flex-row sm:items-end">
-						<Field label="Код из письма" htmlFor="email-code" className="flex-1" hint="6 цифр, действует ограниченное время">
+						<Field label="Код из письма" htmlFor="email-code" className="flex-1" hint="6 латинских букв и цифр, действует ограниченное время">
 							<Input
 								id="email-code"
-								inputMode="numeric"
 								autoComplete="one-time-code"
-								placeholder="000000"
-								className="tracking-[0.4em]"
+								autoCapitalize="characters"
+								spellCheck={false}
+								placeholder="A1B2C3"
+								className="font-mono uppercase tracking-[0.4em] placeholder:tracking-[0.4em]"
 								value={code}
-								onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+								onChange={(e) => setCode(normalizeCode(e.target.value))}
 							/>
 						</Field>
 						<Button type="submit" className="h-11 sm:mb-6" loading={verifying} disabled={code.length !== 6}>

@@ -5,7 +5,7 @@ import { api, ApiError, refreshAccessToken } from "@/lib/apiClient";
 import { tokenStorage } from "@/lib/tokenStorage";
 
 
-const ME_QUERY_KEY = ["auth-user"] as const;
+export const ME_QUERY_KEY = ["auth-user"] as const;
 
 
 export type MessagePolicy = "NO_ONE" | "ONLY_FRIENDS" | "EVERYBODY";

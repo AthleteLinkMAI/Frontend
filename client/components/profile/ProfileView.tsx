@@ -22,6 +22,7 @@ import {
 } from "@/hooks/usePublicProfile";
 import { fetchRequestDetail } from "@/hooks/useRequestDetail";
 import { errorMessage } from "@/lib/errors";
+import { isEmailVerified } from "@/lib/emailVerification";
 import { formatAge, formatDate, formatDateTime, plural } from "@/lib/format";
 import { formatRatingChange, outcomeLabel } from "@/lib/gameResults";
 import { isOpenEndedMax, RANK_ORDER, rankMeta, rankProgress, type RankName } from "@/lib/ranks";
@@ -153,7 +154,7 @@ function ProfileHero({ common, isSelf, actions }: { common: CommonStatsDto; isSe
 								<CalendarDays />С нами с {formatDate(common.registrationDate)}
 							</Badge>
 						)}
-						{isSelf && common.isVerified === false && <Badge variant="warning">Почта не подтверждена</Badge>}
+						{isSelf && !isEmailVerified(common.id, common.isVerified) && <Badge variant="warning">Почта не подтверждена</Badge>}
 					</div>
 				</div>
 				{actions && <div className="flex flex-wrap gap-2 sm:flex-col sm:items-stretch lg:flex-row">{actions}</div>}
