@@ -3,6 +3,5 @@ export const SITE = {
 	name: "AthleteLink",
 	team: "Team Layar",
 	tagline: "Соцсеть для спортсменов",
-	// Ссылка на исходный код (GitLab/GitHub). Пока пусто — в подвале показывается «скоро»
-	sourceCodeUrl: "",
+	sourceCodeUrl: "https://github.com/AthleteLinkMAI",
 } as const;
