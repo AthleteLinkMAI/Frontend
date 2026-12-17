@@ -34,6 +34,17 @@ export function loadYmaps(): Promise<any> {
 	return ymapsPromise;
 }
 
+export async function geocodeAddress(
+	query: string,
+): Promise<{ address: string; latitude: number; longitude: number } | null> {
+	const ymaps = await loadYmaps();
+	const res = await ymaps.geocode(query, { results: 1 });
+	const place = res.geoObjects.get(0);
+	if (!place) return null;
+	const [latitude, longitude] = place.geometry.getCoordinates();
+	return { address: place.getAddressLine(), latitude, longitude };
+}
+
 export async function reverseGeocode(coords: number[]): Promise<string | null> {
 	const ymaps = await loadYmaps();
 	const res = await ymaps.geocode(coords, { results: 1 });

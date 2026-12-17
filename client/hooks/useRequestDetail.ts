@@ -6,17 +6,11 @@ import { useAuth } from "./useAuth";
 export interface Participant {
 	userId: string;
 	role: "ORGANIZER" | "PLAYER";
-	status: "PENDING" | "ACCEPTED" | "KICKED" | "LEFT";
+	status: "PENDING" | "ACCEPTED" | "KICKED";
 	joinedAt: string;
 }
 
-export type RequestStatus =
-	| "PLANNED"
-	| "ACTIVE"
-	| "CONFIRMATION"
-	| "COMPLETED"
-	| "CANCELLED"
-	| "FROZEN";
+export type RequestStatus = "PLANNED" | "ACTIVE" | "COMPLETED" | "CANCELLED" | "FROZEN";
 
 export interface RequestDetail {
 	id: string;
@@ -55,17 +49,41 @@ export interface RoundResultDetailsDto {
 	players: PlayerResultDto[];
 }
 
+export async function fetchRequestDetail(id: string): Promise<RequestDetail> {
+	const data = await api.get<RequestDetail>(`requests/${id}`);
+	return { ...data, participants: data.participants ?? [] };
+}
+
 export function useRequestDetail(id: string) {
 	const { user } = useAuth();
 
 	return useQuery({
 		queryKey: ["request", id],
-		queryFn: async () => {
-			const data = await api.get<RequestDetail>(`requests/${id}`);
-			return { ...data, participants: data.participants ?? [] };
-		},
+		queryFn: () => fetchRequestDetail(id),
 		enabled: !!id && !!user,
-	})
+		// пока игра не завершена, состав и статус меняют другие игроки — подтягиваем изменения
+		refetchInterval: (query) => {
+			const status = query.state.data?.status;
+			return status === "PLANNED" || status === "ACTIVE" ? 15_000 : false;
+		},
+	});
+}
+
+// Заявки на участие (статус PENDING) — видит только организатор до начала игры
+export interface PendingJoinRequest {
+	participantId: string;
+	requestId: string;
+	userId: string;
+}
+
+export function useJoinRequests(id: string | undefined, enabled: boolean) {
+	return useQuery({
+		queryKey: ["request", id, "join-requests"],
+		queryFn: () => api.get<PendingJoinRequest[]>(`requests/${id}/join-requests`),
+		enabled: !!id && enabled,
+		refetchInterval: 10_000,
+		retry: false,
+	});
 }
 
 export interface VoteDto {

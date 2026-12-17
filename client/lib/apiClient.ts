@@ -23,11 +23,26 @@ export class ApiError extends Error {
 }
 
 
-function parseApiError(status: number, body: any) {
+// Сервисы отвечают по-разному: {code,message,details} (core), ProblemDetail {title,detail} (chat),
+// {error,message} (game), карта ошибок полей или простой текст (auth)
+function parseApiError(status: number, body: any): never {
+	let message: string | undefined;
+	let details: Record<string, string> | null = null;
+
+	if (typeof body === "string") {
+		const text = body.trim();
+		if (text && !text.startsWith("<") && text.length <= 300) message = text;
+	} else if (body && typeof body === "object") {
+		message = body.message ?? body.detail ?? (typeof body.error === "string" ? body.error : undefined);
+		details = body.details ?? null;
+		if (!message && !details && !("status" in body)) {
+			const fieldErrors = Object.entries(body).filter(([, v]) => typeof v === "string");
+			if (fieldErrors.length) details = Object.fromEntries(fieldErrors) as Record<string, string>;
+		}
+	}
+
 	const code = body?.code ?? `HTTP_${status}`;
-	const message = body?.message ?? defaultMessage(status);
-	const details = body?.details ?? null;
-	throw new ApiError(status, {code, message, details});
+	throw new ApiError(status, { code, message: message ?? defaultMessage(status), details });
 }
 
 
@@ -83,19 +98,20 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
     skipAuth?: boolean;
 	noRetryOn401?: boolean;
 	body?: unknown;
+	// Для `@RequestBody UUID`: строка уходит JSON-ом в кавычках, а не text/plain
+	json?: boolean;
 }
 
 export async function apiRequest<T = unknown>(
     path: string,
     options: RequestOptions = {}
 ): Promise<T> {
-    const { skipAuth, noRetryOn401, body, headers, ...rest } = options;
+    const { skipAuth, noRetryOn401, body, headers, json, ...rest } = options;
 
     const url = `${API_URL}/${API_PREFIX}/${path}`;
-    const method = rest.method || "GET";
 
     // Эндпоинты с `@RequestBody String` (email, коды) ждут сырой текст, а не JSON-строку в кавычках
-    const isText = typeof body === "string";
+    const isText = typeof body === "string" && !json;
 
     const buildHeaders = (token?: string | null): HeadersInit => ({
         "Content-Type": isText ? "text/plain" : "application/json",
@@ -145,8 +161,15 @@ export async function apiRequest<T = unknown>(
     const raw = await response.text();
 
     const isJson =
-        contentType.includes("application/json") || /^[\[{]/.test(raw.trim());
-    const parsed = isJson && raw ? JSON.parse(raw) : raw;
+        contentType.includes("json") || /^[\[{]/.test(raw.trim());
+    let parsed: unknown = raw;
+    if (isJson && raw) {
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            parsed = raw;
+        }
+    }
 
     if (!response.ok) {
         parseApiError(response.status, parsed);

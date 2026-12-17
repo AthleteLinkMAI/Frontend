@@ -1,441 +1,575 @@
-import { useState, useRef, useEffect } from "react";
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
-import HeaderMenu from "@/components/HeaderMenu";
-import { Calendar } from "@/components/ui/calendar";
-import {
-	Popover,
-	PopoverTrigger,
-	PopoverContent,
-} from "@/components/ui/popover";
-import YandexMap from "@/components/YandexMap";
-import { api, ApiError } from "@/lib/apiClient";
-import { useSports, type Sport } from "@/hooks/useSports";
-import { TimePicker } from "@/components/ui/TimePicker";
+import { useQueryClient } from "@tanstack/react-query";
+import { Check, CircleDashed, LocateFixed, MapPinOff, Rocket, Search } from "lucide-react";
+import { toast } from "sonner";
 
-interface MapSelectionData {
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
+import { Callout } from "@/components/common/Callout";
+import { Field } from "@/components/common/Field";
+import { PageHeader } from "@/components/common/PageHeader";
+import { Chip } from "@/components/common/Segmented";
+import { Stepper } from "@/components/common/Stepper";
+import { LocationPicker, type PickedPoint } from "@/components/map/LocationPicker";
+import { RequestTile } from "@/components/request/RequestTile";
+import { useGeolocation } from "@/hooks/useGeolocation";
+import { useSports, type Sport } from "@/hooks/useSports";
+import { api } from "@/lib/apiClient";
+import { errorMessage } from "@/lib/errors";
+import { plural } from "@/lib/format";
+import { sportEmoji } from "@/lib/sports";
+import { geocodeAddress, reverseGeocode } from "@/lib/yandexMaps";
+import { cn } from "@/lib/utils";
+
+const TITLE_MAX = 100;
+const DESCRIPTION_MAX = 500;
+const ROUNDS_MAX = 10;
+const QUICK_TIMES = ["10:00", "12:00", "18:00", "19:00", "20:00"];
+
+interface Draft {
+	sportId: string;
+	title: string;
+	description: string;
+	maxPlayers: number;
+	rounds: number;
+	date: string;
+	time: string;
 	address: string;
-	latitude: number;
-	longitude: number;
+	latitude: number | null;
+	longitude: number | null;
+}
+
+type FieldKey = "sport" | "title" | "description" | "players" | "rounds" | "when" | "address" | "point";
+type Errors = Partial<Record<FieldKey, string>>;
+
+const FIELD_ORDER: FieldKey[] = ["sport", "title", "description", "players", "rounds", "when", "address", "point"];
+const FIELD_SECTION: Record<FieldKey, string> = {
+	sport: "step-game",
+	title: "step-game",
+	description: "step-game",
+	players: "step-format",
+	rounds: "step-format",
+	when: "step-when",
+	address: "step-place",
+	point: "step-place",
+};
+
+const EMPTY: Draft = {
+	sportId: "",
+	title: "",
+	description: "",
+	maxPlayers: 0,
+	rounds: 1,
+	date: "",
+	time: "",
+	address: "",
+	latitude: null,
+	longitude: null,
+};
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const toDateValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const shortDay = new Intl.DateTimeFormat("ru-RU", { weekday: "short", day: "numeric", month: "short" });
+
+function quickDates() {
+	const now = new Date();
+	const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+	const weekday = (now.getDay() + 6) % 7;
+	const nearest = (target: number) => {
+		const offset = (target - weekday + 7) % 7;
+		return offset < 2 ? offset + 7 : offset;
+	};
+	const dates = [
+		{ label: "Сегодня", date: day(0) },
+		{ label: "Завтра", date: day(1) },
+		...[nearest(5), nearest(6)].sort((a, b) => a - b).map((offset) => ({ label: shortDay.format(day(offset)), date: day(offset) })),
+	];
+	return dates.map((d) => ({ label: d.label, value: toDateValue(d.date) }));
+}
+
+const eventDate = (d: Draft) => {
+	if (!d.date || !d.time) return null;
+	const value = new Date(`${d.date}T${d.time}:00`);
+	return Number.isNaN(value.getTime()) ? null : value;
+};
+
+function validate(d: Draft, sport: Sport | undefined): Errors {
+	const errors: Errors = {};
+	if (!sport) errors.sport = "Выберите вид спорта";
+	if (!d.title.trim()) errors.title = "Придумайте название — по нему игру найдут в ленте";
+	else if (d.title.trim().length > TITLE_MAX) errors.title = `Не длиннее ${TITLE_MAX} символов`;
+	if (d.description.length > DESCRIPTION_MAX) errors.description = `Не длиннее ${DESCRIPTION_MAX} символов`;
+	if (sport && (d.maxPlayers < sport.minPlayers || d.maxPlayers > sport.maxPlayers)) {
+		errors.players = `От ${sport.minPlayers} до ${sport.maxPlayers} игроков`;
+	}
+	if (d.rounds < 1 || d.rounds > ROUNDS_MAX) errors.rounds = `От 1 до ${ROUNDS_MAX} раундов`;
+	const when = eventDate(d);
+	if (!when) errors.when = "Укажите дату и время начала";
+	else if (when.getTime() <= Date.now() + 60_000) errors.when = "Это время уже прошло — выберите будущее";
+	if (!d.address.trim()) errors.address = "Укажите адрес, чтобы игроки нашли площадку";
+	if (d.latitude == null || d.longitude == null) errors.point = "Отметьте место на карте или по геопозиции";
+	return errors;
 }
 
 export default function CreateRequest() {
 	const navigate = useNavigate();
-	const { user } = useAuth();
+	const queryClient = useQueryClient();
+	const { data: sports, isPending: sportsLoading, isError: sportsError, refetch: refetchSports } = useSports();
+	const [draft, setDraft] = useState<Draft>(EMPTY);
+	const [submitted, setSubmitted] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const [mapAvailable, setMapAvailable] = useState<boolean | null>(null);
+	const [searching, setSearching] = useState(false);
+	const autoAddress = useRef(true);
+	const geo = useGeolocation();
 
-	const {
-		data: sports = [],
-		isLoading: isSportsLoading,
-		isError: isSportsError,
-	} = useSports();
+	const set = (patch: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...patch }));
 
-	const [playersCount, setPlayersCount] = useState("");
-	const [selectedSportId, setSelectedSportId] = useState<string | null>(null);
+	const playable = useMemo(() => (sports ?? []).filter((s) => s.isPlayable !== false), [sports]);
+	const sport = playable.find((s) => s.id === draft.sportId);
+	const when = eventDate(draft);
+	const errors = useMemo(() => validate(draft, sport), [draft, sport]);
+	const shown = (key: FieldKey) => (submitted ? errors[key] : undefined);
+	const dates = useMemo(quickDates, []);
 
-	useEffect(() => {
-		const handleClickOutside = (event: MouseEvent) => {
-			if (sportDropdownRef.current && !sportDropdownRef.current.contains(event.target as Node)) {
-				setShowSportDropdown(false);
-			}
-		};
-		document.addEventListener("mousedown", handleClickOutside);
-		return () => document.removeEventListener("mousedown", handleClickOutside);
-	}, []);
+	const steps = [
+		{ id: "step-game", label: "Вид спорта и название", done: !errors.sport && !errors.title && !errors.description },
+		{ id: "step-format", label: "Состав и раунды", done: !!sport && !errors.players && !errors.rounds },
+		{ id: "step-when", label: "Дата и время", done: !errors.when },
+		{ id: "step-place", label: "Место", done: !errors.address && !errors.point },
+	];
+	const doneCount = steps.filter((s) => s.done).length;
 
-	const [title, setTitle] = useState("");
-	const [date, setDate] = useState<Date | undefined>(undefined);
-	const [dateInput, setDateInput] = useState("");
-	const [time, setTime] = useState("");
-	const [description, setDescription] = useState("");
-	const [isEventLoading, setIsEventLoading] = useState(false);
-
-	const [formData, setFormData] = useState({
-		location: '',
-		latitude: null as number | null,
-		longitude: null as number | null,
-	})
-
-	// --- Dropdowns State ---
-	const [showSportDropdown, setShowSportDropdown] = useState(false);
-	const [showDatePopover, setShowDatePopover] = useState(false);
-	const [showLocationDropdown, setShowLocationDropdown] = useState(false);
-
-	const sportDropdownRef = useRef<HTMLDivElement>(null);
-	const locationDropdownRef = useRef<HTMLDivElement>(null);
-
-	const handleMapSelect = (data: MapSelectionData) => {
-		setFormData(prev => ({
-			...prev,
-			location: data.address, 
-			latitude: data.latitude,      
-			longitude: data.longitude,
-		}));
+	const selectSport = (next: Sport) => {
+		const clamp = (n: number) => Math.min(next.maxPlayers, Math.max(next.minPlayers, n));
+		set({ sportId: next.id, maxPlayers: draft.maxPlayers ? clamp(draft.maxPlayers) : next.minPlayers });
 	};
 
-	const formatDateToDisplay = (date: Date | undefined): string => {
-		if (!date) return "";
-		const d = String(date.getDate()).padStart(2, "0");
-		const m = String(date.getMonth() + 1).padStart(2, "0");
-		const y = date.getFullYear();
-		return `${d}.${m}.${y}`;
+	const applyPoint = (point: PickedPoint) => {
+		set({
+			latitude: point.latitude,
+			longitude: point.longitude,
+			...(point.address && (autoAddress.current || !draft.address.trim()) ? { address: point.address } : {}),
+		});
+		if (point.address) autoAddress.current = true;
 	};
 
-	const parseDateFromInput = (input: string): Date | null => {
-		const regex = /^(\d{2})\.(\d{2})\.(\d{4})$/;
-		const match = input.match(regex);
-		if (match) {
-			const d = parseInt(match[1], 10);
-			const m = parseInt(match[2], 10) - 1;
-			const y = parseInt(match[3], 10);
-			const parsedDate = new Date(y, m, d);
-			if (parsedDate.getDate() === d && parsedDate.getMonth() === m && parsedDate.getFullYear() === y) {
-				return parsedDate;
-			}
-		}
-		return null;
-	};
-
-	const formatTimeInput = (raw: string): string => {
-		const digits = raw.replace(/\D/g, "").slice(0, 4);
-
-		if (digits.length === 0) return "";
-
-		// Часы
-		let hours = digits.slice(0, 2);
-		if (hours.length === 2) {
-			const h = Math.min(23, Number(hours));
-			hours = String(h).padStart(2, "0");
-		} else if (hours.length === 1) {
-			if (Number(hours) > 2) hours = "0" + hours;
-		}
-
-		if (digits.length <= 2) {
-			return digits.length === 2 ? `${hours}:` : hours;
-		}
-
-		let minutes = digits.slice(2, 4);
-		if (minutes.length === 2) {
-			const m = Math.min(59, Number(minutes));
-			minutes = String(m).padStart(2, "0");
-		} else if (minutes.length === 1) {
-			if (Number(minutes) > 5) minutes = "0" + minutes;
-		}
-
-		return `${hours}:${minutes}`;
-	}
-
-	const isValidTime = (value: string): boolean => {
-		return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
-	}
-
-	const handleDateInputChange = (input: string) => {
-		setDateInput(input);
-		const parsed = parseDateFromInput(input);
-		if (parsed) setDate(parsed);
-	};
-
-	const handleCalendarSelect = (selectedDate: Date | undefined) => {
-		setDate(selectedDate);
-		if (selectedDate) {
-			setDateInput(formatDateToDisplay(selectedDate));
-			setShowDatePopover(false);
-		}
-	};
-
-	const handleSubmit = async (e: React.FormEvent) => {
-		e.preventDefault();
-		
-		if (!title || !selectedSportId || !playersCount || !dateInput || !time || !formData.location) {
-			alert("Пожалуйста, заполните все обязательные поля.");
-			return;
-		}
-
-		if (!isValidTime(time)) {
-			alert("Введите корректное время в формате ЧЧ:ММ (00:00–23:59).");
-			return;
-		}
-
-		setIsEventLoading(true);
-
-		const [d, m, y] = dateInput.split(".");
-		const local = new Date(`${y}-${m}-${d}T${time}:00`);
-		const eventDate = local.toISOString(); // "2026-09-27T18:30:00Z"
-
-		//TODO: доделать задачу количества раундов
-		const payload = {
-			title: title,
-			description: description,
-			sportId: selectedSportId,
-			maxPlayers: Number(playersCount),
-			eventDate: eventDate,
-			numberOfRounds: 1,
-			addressText: formData.location,
-			latitude: formData.latitude,
-			longitude: formData.longitude,
-		};
-
+	const findAddress = async () => {
+		const query = draft.address.trim();
+		if (!query) return;
+		setSearching(true);
 		try {
-			await api.post<{detail?: string}>("requests", payload);
-			if (!user) return;
-			navigate("/requests");
-		} catch (error) {
-			console.error(error);
-			if (error instanceof ApiError) {
-				alert(error.body?.message || `Ошибка: ${error.status}`);
-			} else {
-				alert("Сетевая ошибка. Проверьте соединение.");
-			}
+			const found = await geocodeAddress(query);
+			if (found) set({ latitude: found.latitude, longitude: found.longitude });
+			else toast.error("Адрес не найден", { description: "Уточните адрес или отметьте точку на карте." });
+		} catch {
+			toast.error("Поиск по адресу сейчас недоступен");
 		} finally {
-			setIsEventLoading(false);
+			setSearching(false);
 		}
 	};
 
-	const getSelectedSport = (): Sport | undefined => {
-		if (!selectedSportId) return undefined;
-		return sports.find(s => s.id === selectedSportId);
+	const useMyLocation = async () => {
+		const { coords, status } = await geo.locate();
+		if (!coords) {
+			toast.error(
+				status === "denied"
+					? "Разрешите доступ к геопозиции в настройках браузера"
+					: "Не удалось определить местоположение",
+			);
+			return;
+		}
+		const latitude = Math.round(coords.lat * 1e7) / 1e7;
+		const longitude = Math.round(coords.lon * 1e7) / 1e7;
+		const address = mapAvailable ? await reverseGeocode([latitude, longitude]).catch(() => null) : null;
+		applyPoint({ latitude, longitude, address });
 	};
 
-	const sportLimits = getSelectedSport();
-	const selectedSportName = sportLimits ? sportLimits.name : "Выберите из списка";
+	const submit = async (e: FormEvent) => {
+		e.preventDefault();
+		setSubmitted(true);
+		const first = FIELD_ORDER.find((key) => errors[key]);
+		if (first) {
+			document.getElementById(FIELD_SECTION[first])?.scrollIntoView({ behavior: "smooth", block: "start" });
+			toast.error("Заполните форму до конца", { description: errors[first] });
+			return;
+		}
+		if (!sport || !when) return;
+
+		setSaving(true);
+		try {
+			const created = await api.post<{ requestId?: string; id?: string }>("requests", {
+				title: draft.title.trim(),
+				description: draft.description.trim() || null,
+				sportId: sport.id,
+				maxPlayers: draft.maxPlayers,
+				eventDate: when.toISOString(),
+				numberOfRounds: draft.rounds,
+				addressText: draft.address.trim(),
+				latitude: draft.latitude,
+				longitude: draft.longitude,
+			});
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["requests"] }),
+				queryClient.invalidateQueries({ queryKey: ["user-requests"] }),
+			]);
+			toast.success("Игра создана", { description: "Она уже в ленте — осталось дождаться игроков." });
+			const id = created?.requestId ?? created?.id;
+			navigate(id ? `/requests/${id}` : "/my-requests", { replace: true });
+		} catch (err) {
+			toast.error("Не удалось создать игру", { description: errorMessage(err) });
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	const fixedSize = sport && sport.minPlayers === sport.maxPlayers;
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
-				{/* Main Content */}
-				<div className="flex-1 p-7">
-					<HeaderMenu />
+		<div className="animate-fade-in-up">
+			<PageHeader
+				back={{ to: "/requests", label: "К ленте игр" }}
+				eyebrow="Новая игра"
+				title="Соберите игру"
+				description="Четыре шага — и игра появится в ленте. Игроки подадут заявки, а вы решите, кого принять."
+			/>
 
-					{/* Main Content Area */}
-					<div className="rounded-[10px] bg-[#797777]/50 p-8 min-h-[918px]">
-						<div
-						className="absolute inset-0 -z-10 rounded-[50px]"
-						style={{
-							backgroundImage: "url('/silver.png')",
-							backgroundSize: "250px 250px",
-							backgroundPosition: "0 0",
-							backgroundRepeat: "repeat",
-							opacity: 0.05,
-						}}
-						></div>
-						
-						<h1 className="text-white text-[64px] font-light text-center mb-8 stroke-black">
-							Создание новой заявки
-						</h1>
-
-						<form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-							{/* Left Column */}
-							<div className="space-y-8">
-								
-								{/* --- 1. TITLE (Название игры) --- */}
-								<div>
-									<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-										Название игры
-									</label>
-									<input
-										type="text"
-										value={title}
-										onChange={(e) => setTitle(e.target.value)}
-										placeholder="Например: Дворовой матч 5x5"
-										maxLength={100}
-										className="w-full h-[68px] rounded-[15px] bg-[#F9F9F9]/50 px-5 text-[28px] text-black placeholder:text-black/40 outline-none"
-									/>
-									<p className="text-white/60 text-sm mt-1 ml-2">
-										Придумайте короткое и емкое название (до 100 символов).
-									</p>
+			<div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_360px]">
+				<form id="create-game" noValidate onSubmit={submit} className="min-w-0 space-y-4">
+					<Section id="step-game" step={1} title="Игра" description="Выберите вид спорта и придумайте понятное название." done={steps[0].done}>
+						<div>
+							<p className="mb-2 text-sm font-medium text-foreground/90">Вид спорта</p>
+							{sportsLoading ? (
+								<div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+									{Array.from({ length: 6 }, (_, i) => (
+										<Skeleton key={i} className="h-[62px]" />
+									))}
 								</div>
-
-								<div>
-									<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-										Выберите вид спорта
-									</label>
-									<div className="relative" ref={sportDropdownRef}>
-										<button
-											type="button"
-											onClick={() => setShowSportDropdown(!showSportDropdown)}
-											className="w-full h-[68px] rounded-[15px] bg-[#F9F9F9]/50 px-5 flex items-center justify-between"
-										>
-											<span className={`text-[26px] ${sportLimits ? "text-black" : "text-black/40"}`}>
-												{selectedSportName} 
-											</span>
-											<span className="text-black/50 text-xl">▼</span>
-										</button>
-										{showSportDropdown && (
-											<div className="absolute top-[76px] left-0 w-full bg-[#2a2a2a] border-2 border-black rounded-[15px] shadow-lg z-50 max-h-[300px] overflow-y-auto">
-												{sports.map((sportOption) => (
-													<button
-														key={sportOption.id}
-														type="button"
-														onClick={() => {
-															setSelectedSportId(sportOption.id);
-															setShowSportDropdown(false);
-															setPlayersCount("");
-														}}
-														className="w-full px-5 py-3 text-left text-white text-[20px] font-light hover:bg-[#3a3a3a] border-b border-white/20"
-													>
-														{sportOption.name}
-													</button>
-												))}
-
-												{isSportsLoading && (
-													<div className="w-full px-5 py-3 text-white/50 text-center">Загрузка...</div>
+							) : sportsError ? (
+								<Callout variant="destructive" title="Не удалось загрузить виды спорта">
+									<Button type="button" variant="link" size="sm" onClick={() => refetchSports()}>
+										Повторить
+									</Button>
+								</Callout>
+							) : (
+								<div role="radiogroup" aria-label="Вид спорта" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+									{playable.map((s) => {
+										const active = s.id === draft.sportId;
+										return (
+											<button
+												key={s.id}
+												type="button"
+												role="radio"
+												aria-checked={active}
+												onClick={() => selectSport(s)}
+												className={cn(
+													"flex items-center gap-3 rounded-xl border p-3 text-left transition-all duration-200 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+													active
+														? "border-primary/70 bg-primary/10 shadow-[0_0_0_1px_hsl(var(--primary)/0.35)]"
+														: "border-border bg-secondary/40 hover:border-foreground/25 hover:bg-secondary",
 												)}
-												{isSportsError && (
-													<div className="w-full px-5 py-3 text-red-400 text-center">
-														Не удалось загрузить виды спорта
-													</div>
-												)}
-												{!isSportsLoading && !isSportsError && sports.length === 0 && (
-													<div className="w-full px-5 py-3 text-white/50 text-center">Список пуст.</div>
-												)}
-											</div>
-										)}
-									</div>
-
-									{sportLimits && ( 
-										<div className="mt-4">
-											<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-												Количество игроков
-											</label>
-											<input
-												type="number"
-												min={sportLimits.minPlayers}
-												max={sportLimits.maxPlayers}
-												value={playersCount}
-												onChange={(e) => setPlayersCount(e.target.value)}
-												placeholder={`От ${sportLimits.minPlayers} до ${sportLimits.maxPlayers}`}
-												className="w-full h-[68px] rounded-[15px] bg-[#F9F9F9]/50 px-5 text-[26px] text-black focus:outline-none"
-												required
-											/>
-											<p className="text-white/70 text-sm mt-1">
-												Для выбранного спорта требуется от {sportLimits.minPlayers} до {sportLimits.maxPlayers} игроков.
-											</p>
-										</div>
-									)}
-								</div>
-
-								{/* --- 4. DATE --- */}
-								<div>
-									<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-										Выберите дату
-									</label>
-									<Popover open={showDatePopover} onOpenChange={setShowDatePopover}>
-										<PopoverTrigger asChild>
-											<button type="button" className="w-full h-[68px] rounded-[15px] bg-[#F9F9F9]/50 px-5 flex items-center justify-between">
-												<span className={`text-[24px] ${dateInput ? "text-black" : "text-black/40"}`}>
-													{dateInput || "ДД.ММ.ГГГГ"}
+											>
+												<span className="text-2xl leading-none" aria-hidden>
+													{sportEmoji(s.name)}
 												</span>
-												<span className="text-black/50 text-xl">📅</span>
+												<span className="min-w-0 flex-1">
+													<span className="block truncate text-sm font-semibold">{s.name}</span>
+													<span className="block text-xs text-muted-foreground">
+														{s.minPlayers === s.maxPlayers
+															? `${s.minPlayers} ${plural(s.minPlayers, ["игрок", "игрока", "игроков"])}`
+															: `${s.minPlayers}–${s.maxPlayers} ${plural(s.maxPlayers, ["игрок", "игрока", "игроков"])}`}
+													</span>
+												</span>
+												{active && <Check className="size-4 shrink-0 text-primary" />}
 											</button>
-										</PopoverTrigger>
-										<PopoverContent className="w-auto p-0 bg-white">
-											<div className="p-4">
-												<input 
-													type="text" 
-													value={dateInput} 
-													onChange={e => handleDateInputChange(e.target.value)} 
-													placeholder="ДД.ММ.ГГГГ"
-													className="w-full h-[40px] border border-black rounded mb-2 px-2 text-black"
-												/>
-												<Calendar selected={date} onSelect={handleCalendarSelect} mode="single" />
-											</div>
-										</PopoverContent>
-									</Popover>
+										);
+									})}
 								</div>
+							)}
+							{shown("sport") && <p role="alert" className="mt-2 text-xs font-medium text-destructive">{shown("sport")}</p>}
+						</div>
 
-								{/* --- 5. TIME --- */}
-								<div>
-									<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-										Время
-									</label>
-									<TimePicker value={time} onChange={setTime} minuteStep={5} />
-								</div>
+						<Field
+							label="Название"
+							htmlFor="game-title"
+							error={shown("title")}
+							counter={{ value: draft.title.trim().length, max: TITLE_MAX }}
+							hint="Коротко и по делу: формат, уровень, особенности."
+						>
+							<Input
+								id="game-title"
+								value={draft.title}
+								maxLength={TITLE_MAX + 20}
+								aria-invalid={!!shown("title")}
+								onChange={(e) => set({ title: e.target.value })}
+								placeholder={sport ? `Например: ${sport.name} после работы` : "Например: Дворовый футбол 5×5"}
+							/>
+						</Field>
 
+						<Field
+							label="Описание"
+							htmlFor="game-description"
+							optional
+							error={shown("description")}
+							counter={{ value: draft.description.length, max: DESCRIPTION_MAX }}
+							hint="Правила, уровень игры, что взять с собой."
+						>
+							<Textarea
+								id="game-description"
+								rows={4}
+								value={draft.description}
+								aria-invalid={!!shown("description")}
+								onChange={(e) => set({ description: e.target.value })}
+								placeholder="Играем на искусственном газоне, нужна сменная обувь. Уровень — любительский."
+							/>
+						</Field>
+					</Section>
+
+					<Section id="step-format" step={2} title="Состав и формат" description="Сколько игроков нужно и сколько раундов сыграете." done={steps[1].done}>
+						<div className="grid gap-5 sm:grid-cols-2">
+							<Field
+								label="Игроков в игре"
+								htmlFor="game-players"
+								error={shown("players")}
+								hint={
+									!sport
+										? "Сначала выберите вид спорта"
+										: fixedSize
+											? "У этого вида спорта фиксированный состав"
+											: `Начать можно, когда наберётся ${sport.minPlayers}`
+								}
+							>
+								<Stepper
+									id="game-players"
+									label="Игроков в игре"
+									value={draft.maxPlayers || sport?.minPlayers || 0}
+									min={sport?.minPlayers ?? 0}
+									max={sport?.maxPlayers ?? 0}
+									disabled={!sport || fixedSize}
+									invalid={!!shown("players")}
+									onChange={(maxPlayers) => set({ maxPlayers })}
+								/>
+							</Field>
+							<Field
+								label="Раундов"
+								htmlFor="game-rounds"
+								error={shown("rounds")}
+								hint="Результат записывается после каждого раунда"
+							>
+								<Stepper
+									id="game-rounds"
+									label="Раундов"
+									value={draft.rounds}
+									min={1}
+									max={ROUNDS_MAX}
+									invalid={!!shown("rounds")}
+									onChange={(rounds) => set({ rounds })}
+								/>
+							</Field>
+						</div>
+					</Section>
+
+					<Section id="step-when" step={3} title="Дата и время" description="Когда начинается игра." done={steps[2].done}>
+						<div className="space-y-3">
+							<div className="flex flex-wrap gap-2">
+								{dates.map((d) => (
+									<Chip key={d.value} active={draft.date === d.value} onClick={() => set({ date: d.value })}>
+										{d.label}
+									</Chip>
+								))}
 							</div>
-
-							{/* Right Column */}
-							<div className="space-y-8">
-								
-								{/* --- 6. DESCRIPTION (Описание) --- */}
-								<div>
-									<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-										Описание (опционально)
-									</label>
-									<textarea
-										value={description}
-										onChange={(e) => setDescription(e.target.value)}
-										placeholder="Правила, требования к экипировке и т.д."
-										maxLength={512}
-										className="w-full h-[260px] rounded-[40px] bg-[#F9F9F9]/50 p-6 text-[24px] text-black placeholder:text-black/40 outline-none resize-none"
+							<div className="grid gap-3 sm:grid-cols-2">
+								<Field label="Дата" htmlFor="game-date">
+									<Input
+										id="game-date"
+										type="date"
+										value={draft.date}
+										min={toDateValue(new Date())}
+										aria-invalid={!!shown("when") && !draft.date}
+										onChange={(e) => set({ date: e.target.value })}
 									/>
-									<p className="text-white/60 text-sm mt-1 ml-2 text-right">
-										{description.length} / 512 символов
-									</p>
-								</div>
+								</Field>
+								<Field label="Начало" htmlFor="game-time">
+									<Input
+										id="game-time"
+										type="time"
+										step={300}
+										value={draft.time}
+										aria-invalid={!!shown("when") && !!draft.date}
+										onChange={(e) => set({ time: e.target.value })}
+									/>
+								</Field>
+							</div>
+							<div className="flex flex-wrap gap-2">
+								{QUICK_TIMES.map((t) => (
+									<Chip key={t} active={draft.time === t} onClick={() => set({ time: t })} className="h-8 px-3 text-[13px]">
+										{t}
+									</Chip>
+								))}
+							</div>
+							{shown("when") && <p role="alert" className="text-xs font-medium text-destructive">{shown("when")}</p>}
+						</div>
+					</Section>
 
-								{/* --- 7. LOCATION (Место) --- */}
-								<div>
-									<label className="block text-white text-[32px] font-normal mb-2 opacity-80">
-										Место проведения
-									</label>
-									<div className="relative" ref={locationDropdownRef}>
+					<Section id="step-place" step={4} title="Место" description="Где собираетесь — адрес увидят все игроки." done={steps[3].done}>
+						<Field label="Адрес" htmlFor="game-address" error={shown("address")}>
+							<div className="flex gap-2">
+								<Input
+									id="game-address"
+									value={draft.address}
+									aria-invalid={!!shown("address")}
+									onChange={(e) => {
+										autoAddress.current = false;
+										set({ address: e.target.value });
+									}}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											if (mapAvailable) void findAddress();
+										}
+									}}
+									placeholder="Город, улица, дом или название площадки"
+								/>
+								{mapAvailable && (
+									<Button
+										type="button"
+										variant="secondary"
+										className="h-11 shrink-0"
+										onClick={findAddress}
+										loading={searching}
+										disabled={!draft.address.trim()}
+									>
+										<Search />
+										<span className="hidden sm:inline">Найти</span>
+									</Button>
+								)}
+							</div>
+						</Field>
+
+						{mapAvailable === false && (
+							<Callout variant="muted" icon={<MapPinOff />} title="Карта сейчас недоступна">
+								Укажите адрес текстом и отметьте точку по геопозиции — например, находясь на площадке.
+							</Callout>
+						)}
+
+						<LocationPicker
+							latitude={draft.latitude}
+							longitude={draft.longitude}
+							onPick={applyPoint}
+							onAvailabilityChange={setMapAvailable}
+						/>
+
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<Button type="button" variant="outline" size="sm" onClick={useMyLocation} loading={geo.status === "locating"}>
+								<LocateFixed />
+								Отметить моё местоположение
+							</Button>
+							{draft.latitude != null && draft.longitude != null ? (
+								<span className="inline-flex items-center gap-1.5 text-xs text-success">
+									<Check className="size-3.5" />
+									Точка выбрана · {draft.latitude.toFixed(5)}, {draft.longitude.toFixed(5)}
+								</span>
+							) : (
+								shown("point") && <span role="alert" className="text-xs font-medium text-destructive">{shown("point")}</span>
+							)}
+						</div>
+					</Section>
+
+					<div className="surface p-4 lg:hidden">
+						<Button type="submit" size="lg" className="w-full" loading={saving}>
+							<Rocket />
+							Опубликовать игру
+						</Button>
+						<p className="mt-2 text-center text-xs text-muted-foreground">Вы станете организатором и первым участником.</p>
+					</div>
+				</form>
+
+				<aside className="hidden lg:block">
+					<div className="sticky top-24 space-y-4">
+						<p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Так игру увидят в ленте</p>
+						<RequestTile
+							preview
+							request={{
+								id: "preview",
+								title: draft.title.trim() || "Название игры",
+								sportName: sport?.name ?? "Вид спорта",
+								maxPlayers: draft.maxPlayers || sport?.minPlayers || 2,
+								currentPlayers: 1,
+								eventDate: when?.toISOString() ?? "",
+								addressText: draft.address.trim() || "Адрес площадки",
+								registrationOpen: true,
+							}}
+						/>
+						<div className="surface p-4">
+							<div className="mb-3 flex items-center justify-between text-sm">
+								<span className="font-semibold">Готовность</span>
+								<span className="text-muted-foreground">
+									{doneCount} из {steps.length}
+								</span>
+							</div>
+							<ul className="space-y-1">
+								{steps.map((step) => (
+									<li key={step.id}>
 										<button
 											type="button"
-											onClick={() => setShowLocationDropdown(!showLocationDropdown)}
-											className="w-full h-[68px] rounded-[15px] bg-[#F9F9F9]/50 px-5 flex items-center justify-between mb-4"
+											onClick={() => document.getElementById(step.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+											className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-secondary"
 										>
-											<span className={`text-[22px] truncate ${formData.location ? "text-black" : "text-black/40"}`}>
-												{formData.location || "Адрес или точка на карте"}
-											</span>
-											<span className="text-black/50 text-xl">📍</span>
+											{step.done ? (
+												<Check className="size-4 text-success" />
+											) : (
+												<CircleDashed className="size-4 text-muted-foreground" />
+											)}
+											<span className={step.done ? "text-foreground" : "text-muted-foreground"}>{step.label}</span>
 										</button>
-										{/* {showLocationDropdown && (
-										// <div className="absolute top-[76px] left-0 w-full bg-[#2a2a2a] border-2 border-black rounded-[15px] shadow-lg z-50">
-										// 	{locationSuggestions.map((loc) => (
-										// 		<button
-										// 			key={loc}
-										// 			type="button"
-										// 			onClick={() => {
-										// 				setFormData(prev => ({
-										// 					...prev,
-										// 					location: loc,
-										// 					latitude: null,
-										// 					longitude: null,
-										// 				}));
-
-										// 				setShowLocationDropdown(false);
-										// 			}}
-										// 			className="w-full px-5 py-3 text-left text-white text-[18px] hover:bg-[#3a3a3a] border-b border-white/20"
-										// 		>
-										// 			{loc}
-										// 		</button>
-										// 	))}
-										// </div>
-										)} */}
-									</div>
-									
-									<YandexMap onAddressSelect={handleMapSelect} height="250px" />
-								</div>
-							</div>
-
-							{/* Right Column */}
-							<div className="space-y-6">
-								
-
-								{/* Submit Button */}
-								<div className="pt-4">
-									<button
-										type="submit"
-										disabled={isEventLoading}
-										className="w-full h-[68px] bg-[#4182F9] rounded-[25px] text-white text-[24px] font-normal shadow-lg hover:bg-[#3571e8] transition-all active:scale-95 disabled:opacity-70"
-									>
-										{isEventLoading ? "Создание..." : "Создать игру"}
-									</button>
-								</div>
-							</div>
-						</form>
+									</li>
+								))}
+							</ul>
+							<Button type="submit" form="create-game" size="lg" className="mt-4 w-full" loading={saving}>
+								<Rocket />
+								Опубликовать игру
+							</Button>
+							<p className="mt-2 text-center text-xs text-muted-foreground">Вы станете организатором и первым участником.</p>
+						</div>
 					</div>
-				</div>
+				</aside>
 			</div>
 		</div>
+	);
+}
+
+interface SectionProps {
+	id: string;
+	step: number;
+	title: string;
+	description: string;
+	done: boolean;
+	children: ReactNode;
+}
+
+function Section({ id, step, title, description, done, children }: SectionProps) {
+	return (
+		<section id={id} aria-labelledby={`${id}-title`} className="surface scroll-mt-24 p-4 sm:p-6">
+			<div className="mb-5 flex items-start gap-3">
+				<span
+					className={cn(
+						"flex size-8 shrink-0 items-center justify-center rounded-full border text-sm font-bold transition-colors duration-300",
+						done ? "border-primary bg-primary text-primary-foreground" : "border-border bg-secondary text-muted-foreground",
+					)}
+				>
+					{done ? <Check className="size-4" /> : step}
+				</span>
+				<div>
+					<h2 id={`${id}-title`} className="font-display text-lg font-semibold leading-tight">
+						{title}
+					</h2>
+					<p className="mt-1 text-sm text-muted-foreground">{description}</p>
+				</div>
+			</div>
+			<div className="space-y-5">{children}</div>
+		</section>
 	);
 }

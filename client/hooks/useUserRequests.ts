@@ -16,7 +16,7 @@ export interface UserRequestItem {
 	longitude: number;
 }
 
-interface PagedModel<T> {
+export interface PagedModel<T> {
 	content: T[];
 	page: {
 		size: number;
@@ -40,7 +40,7 @@ const EMPTY_PAGE = {
 	totalPages: 0,
 };
 
-function normalize(data: unknown): PagedModel<UserRequestItem> {
+export function normalize(data: unknown): PagedModel<UserRequestItem> {
 	if (Array.isArray(data)) {
 		return {
 			content: data as UserRequestItem[],

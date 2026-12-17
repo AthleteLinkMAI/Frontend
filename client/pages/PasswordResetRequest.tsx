@@ -1,77 +1,94 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ArrowLeft, CircleAlert, Info } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Callout } from "@/components/common/Callout";
+import { Field } from "@/components/common/Field";
+import { AuthLayout } from "@/components/layout/AuthLayout";
 import { useAuth } from "@/hooks/useAuth";
-import { ApiError } from "@/lib/apiClient";
+import { errorMessage, isApiStatus } from "@/lib/errors";
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function PasswordResetRequest() {
 	const { sendPasswordResetCode } = useAuth();
 	const navigate = useNavigate();
-	const [email, setEmail] = useState("");
-	const [error, setError] = useState<string | null>(null);
+	const initialEmail = (useLocation().state as { email?: string } | null)?.email ?? "";
+	const [email, setEmail] = useState(initialEmail);
+	const [submitted, setSubmitted] = useState(false);
 	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string | null>(null);
 
-	const handleSubmit = async (e: React.FormEvent) => {
+	const address = email.trim();
+	const emailError = !address ? "Введите почту" : !EMAIL_RE.test(address) ? "Некорректный адрес почты" : null;
+
+	const submit = async (e: FormEvent) => {
 		e.preventDefault();
+		setSubmitted(true);
 		setError(null);
+		if (emailError) return;
 		setLoading(true);
-		const address = email.trim();
 		const confirmUrl = `/password-reset/confirm?email=${encodeURIComponent(address)}`;
 		try {
 			await sendPasswordResetCode(address);
 			navigate(confirmUrl);
 		} catch (err) {
-			if (err instanceof ApiError && err.status === 409) {
-				// Код уже выдан и не использован — новый сервер не отправит, вводим прежний
+			if (isApiStatus(err, 409)) {
+				// Прежний код ещё действует — новый сервер не отправит
 				navigate(confirmUrl, { state: { codeAlreadySent: true } });
-			} else if (err instanceof ApiError && err.status === 404) {
-				setError("Пользователь с таким email не найден");
-			} else if (err instanceof ApiError && err.status === 400) {
-				setError("Некорректный email");
-			} else {
-				setError("Не удалось отправить код. Попробуйте позже.");
+				return;
 			}
-		} finally {
+			setError(
+				errorMessage(err, "Не удалось отправить код. Попробуйте позже.", {
+					404: "Аккаунт с такой почтой не найден",
+					400: "Некорректный адрес почты",
+				}),
+			);
 			setLoading(false);
 		}
 	};
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] flex items-center justify-center px-4">
-			<div className="w-full max-w-[572px] bg-black/50 border border-[#E0E0E0] p-10">
-				<h1 className="text-white text-center text-2xl font-bold mb-8">
-					Восстановление пароля
-				</h1>
-				<p className="text-white/60 text-sm text-center mb-6">
-					Введите email — мы отправим на него код подтверждения.
-				</p>
-				<form onSubmit={handleSubmit} className="space-y-6">
-					<div className="border border-[#212121] bg-black p-4">
-						<label className="block text-white text-[10px] mb-2">
-							Email
-						</label>
-						<input
-							type="email"
-							value={email}
-							onChange={(e) => setEmail(e.target.value)}
-							required
-							className="w-full bg-transparent text-white outline-none"
-						/>
-					</div>
-					{error && <p className="text-red-500 text-sm">{error}</p>}
-					<button
-						type="submit"
-						disabled={loading}
-						className="w-full h-16 bg-[#212121] text-white hover:bg-[#2a2a2a] disabled:opacity-50"
-					>
-						{loading ? "Отправка..." : "ОТПРАВИТЬ КОД"}
-					</button>
-				</form>
-				<p className="text-center text-white/25 text-sm mt-6">
-					<Link to="/login" className="hover:text-white/40">
-						Вернуться ко входу
-					</Link>
-				</p>
-			</div>
-		</div>
+		<AuthLayout
+			title="Восстановление пароля"
+			description="Пришлём на почту код подтверждения. После проверки кода новый пароль придёт письмом."
+			footer={
+				<Link to="/login" className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline">
+					<ArrowLeft className="size-4" />
+					Вернуться ко входу
+				</Link>
+			}
+		>
+			<form onSubmit={submit} noValidate className="space-y-5">
+				<Field label="Почта аккаунта" htmlFor="reset-email" error={submitted ? emailError : null}>
+					<Input
+						id="reset-email"
+						type="email"
+						autoComplete="email"
+						autoFocus
+						placeholder="you@example.com"
+						value={email}
+						aria-invalid={submitted && !!emailError}
+						onChange={(e) => setEmail(e.target.value)}
+					/>
+				</Field>
+
+				<Callout variant="muted" icon={<Info />}>
+					Сменить присланный пароль на свой можно в настройках после входа.
+				</Callout>
+
+				{error && (
+					<Callout variant="destructive" icon={<CircleAlert />}>
+						{error}
+					</Callout>
+				)}
+
+				<Button type="submit" size="lg" className="w-full" loading={loading}>
+					Отправить код
+				</Button>
+			</form>
+		</AuthLayout>
 	);
 }

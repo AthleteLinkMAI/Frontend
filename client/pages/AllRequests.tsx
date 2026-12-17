@@ -1,305 +1,424 @@
-import { useState, useRef, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
-import HeaderMenu from "@/components/HeaderMenu";
-import { useActiveRequests, RequestItem } from "@/hooks/useActiveRequests";
-import { DATE_FILTERS } from "@/constants/filterConstants";
-import { useSports, type Sport } from "@/hooks/useSports";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { AlertTriangle, LocateFixed, Plus, RotateCcw, Search, SearchX, Sparkles, X } from "lucide-react";
+import { toast } from "sonner";
 
-// --- Преобразование выбранного date-фильтра в { startDate, endDate } ---
-function getDateRange(filter: string): { startDate: string | null; endDate: string | null } {
-	const startOfDay = (d: Date) => {
-		const x = new Date(d);
-		x.setHours(0, 0, 0, 0);
-		return x;
-	};
-	const endOfDay = (d: Date) => {
-		const x = new Date(d);
-		x.setHours(23, 59, 59, 999);
-		return x;
-	};
-	const toIso = (d: Date) => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Callout } from "@/components/common/Callout";
+import { EmptyState } from "@/components/common/EmptyState";
+import { PageHeader } from "@/components/common/PageHeader";
+import { Chip, Segmented } from "@/components/common/Segmented";
+import { RequestGrid, RequestTile, RequestTileSkeleton } from "@/components/request/RequestTile";
+import { useActiveRequests, type RequestItem } from "@/hooks/useActiveRequests";
+import { useGeolocation, type GeoStatus } from "@/hooks/useGeolocation";
+import { useSports } from "@/hooks/useSports";
+import { errorMessage } from "@/lib/errors";
+import { formatDay, formatWeekday, plural } from "@/lib/format";
+import { distanceMeters } from "@/lib/geo";
+import { sportEmoji } from "@/lib/sports";
+import { cn } from "@/lib/utils";
 
-	const today = startOfDay(new Date());
+type DateKey = "all" | "today" | "tomorrow" | "weekend" | "week" | "next-week";
 
-	switch (filter) {
-		case "Сегодня":
-			return { startDate: toIso(today), endDate: toIso(endOfDay(today)) };
-		case "Завтра": {
-			const t = new Date(today);
-			t.setDate(t.getDate() + 1);
-			return { startDate: toIso(t), endDate: toIso(endOfDay(t)) };
+const DATE_OPTIONS: { key: DateKey; label: string }[] = [
+	{ key: "all", label: "Любая дата" },
+	{ key: "today", label: "Сегодня" },
+	{ key: "tomorrow", label: "Завтра" },
+	{ key: "weekend", label: "Выходные" },
+	{ key: "week", label: "Эта неделя" },
+	{ key: "next-week", label: "Следующая неделя" },
+];
+
+const RADII_KM = [1, 3, 5, 10, 25, 50];
+const DEFAULT_RADIUS_KM = 10;
+
+const isDateKey = (value: string | null): value is DateKey => DATE_OPTIONS.some((o) => o.key === value);
+
+function dateRange(key: DateKey): { startDate: string | null; endDate: string | null } {
+	const now = new Date();
+	const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+	const endOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999);
+	const range = (from: Date, to: Date) => ({ startDate: from.toISOString(), endDate: endOf(to).toISOString() });
+	const weekday = (now.getDay() + 6) % 7; // 0 — понедельник
+
+	switch (key) {
+		case "today":
+			return range(day(0), day(0));
+		case "tomorrow":
+			return range(day(1), day(1));
+		case "weekend": {
+			const saturday = weekday === 6 ? -1 : 5 - weekday;
+			return range(day(saturday), day(saturday + 1));
 		}
-		case "На этой неделе": {
-			const day = today.getDay();
-			const diff = day === 0 ? -6 : 1 - day;
-			const start = new Date(today);
-			start.setDate(today.getDate() + diff);
-			const end = new Date(start);
-			end.setDate(start.getDate() + 6);
-			return { startDate: toIso(start), endDate: toIso(endOfDay(end)) };
-		}
-		case "На следующей неделе": {
-			const day = today.getDay();
-			const diff = day === 0 ? -6 : 1 - day;
-			const start = new Date(today);
-			start.setDate(today.getDate() + diff + 7);
-			const end = new Date(start);
-			end.setDate(start.getDate() + 6);
-			return { startDate: toIso(start), endDate: toIso(endOfDay(end)) };
-		}
-		case "В этом месяце": {
-			const start = new Date(today.getFullYear(), today.getMonth(), 1);
-			const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-			return { startDate: toIso(start), endDate: toIso(endOfDay(end)) };
-		}
-		case "За все время":
+		case "week":
+			return range(day(0), day(6 - weekday));
+		case "next-week":
+			return range(day(7 - weekday), day(13 - weekday));
 		default:
 			return { startDate: null, endDate: null };
 	}
 }
 
+const geoError = (status: GeoStatus) =>
+	status === "denied"
+		? "Разрешите доступ к геопозиции в настройках браузера, чтобы искать игры рядом."
+		: "Не удалось определить местоположение. Попробуйте ещё раз.";
+
+const dayKey = (iso: string) => {
+	const d = new Date(iso);
+	return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+};
+
+interface FeedEntry {
+	request: RequestItem;
+	distance: number | null;
+}
+
 export default function AllRequests() {
-	const navigate = useNavigate();
+	const [params, setParams] = useSearchParams();
+	const sport = params.get("sport") ?? "";
+	const when: DateKey = isDateKey(params.get("when")) ? (params.get("when") as DateKey) : "all";
+	const near = params.get("near") === "1";
+	const radiusParam = Number(params.get("r"));
+	const radiusKm = RADII_KM.includes(radiusParam) ? radiusParam : DEFAULT_RADIUS_KM;
+	const sortByDate = params.get("sort") === "date";
+	const urlQuery = params.get("q") ?? "";
 
-	const [sportFilter, setSportFilter] = useState("Все виды спорта");
-	const [dateFilter, setDateFilter] = useState("За все время");
+	const [search, setSearch] = useState(urlQuery);
 
-	const [showSportDropdown, setShowSportDropdown] = useState(false);
-	const [showDateDropdown, setShowDateDropdown] = useState(false);
-	const sportDropdownRef = useRef<HTMLDivElement>(null);
-	const dateDropdownRef = useRef<HTMLDivElement>(null);
-
-	// Справочник видов спорта — для сопоставления name → id
-	const { data: sports = [] } = useSports();
-
-	// ID выбранного спорта (null = все)
-	const selectedSportId = useMemo(() => {
-		if (sportFilter === "Все виды спорта") return null;
-		return sports.find((s) => s.name === sportFilter)?.id ?? null;
-	}, [sportFilter, sports]);
-
-	// Диапазон дат для запроса
-	const { startDate, endDate } = useMemo(() => getDateRange(dateFilter), [dateFilter]);
-
-	const { data, isLoading, error } = useActiveRequests({
-		sportId: selectedSportId,
-		startDate,
-		endDate,
-		// radius не задаём — бэкенд трактует null как «без ограничения»
-	});
-
-	const requests: RequestItem[] = useMemo(
-		() => (Array.isArray(data) ? data : []),
-		[data]
+	const update = useCallback(
+		(patch: Record<string, string | null>) => {
+			setParams(
+				(prev) => {
+					const next = new URLSearchParams(prev);
+					for (const [key, value] of Object.entries(patch)) {
+						if (value == null || value === "") next.delete(key);
+						else next.set(key, value);
+					}
+					return next;
+				},
+				{ replace: true },
+			);
+		},
+		[setParams],
 	);
 
-	// Опции для фильтра спорта строим по справочнику (name), а не по заявкам,
-	// чтобы список не «прыгал» при подгрузке.
-	const availableSportOptions = useMemo(() => {
-		const names = new Set<string>();
-		sports.forEach((s) => {
-			if (s.name) names.add(s.name);
-		});
-		// на случай, если в заявках есть спорт, которого нет в справочнике
-		requests.forEach((r) => {
-			if (r.sportName) names.add(r.sportName);
-		});
-		return ["Все виды спорта", ...Array.from(names).sort()];
-	}, [sports, requests]);
-
+	// Поиск пишем в адрес с задержкой, чтобы не дёргать историю на каждый символ
 	useEffect(() => {
-		if (!availableSportOptions.includes(sportFilter)) {
-			setSportFilter("Все виды спорта");
-		}
-	}, [availableSportOptions, sportFilter]);
+		const timer = window.setTimeout(() => {
+			if (search.trim() !== urlQuery) update({ q: search.trim() || null });
+		}, 250);
+		return () => window.clearTimeout(timer);
+	}, [search, urlQuery, update]);
 
+	const geo = useGeolocation();
+	const autoLocate = useRef(false);
+
+	// «Рядом со мной» пришло из адреса (например, по кнопке «Назад») — определяем позицию один раз
 	useEffect(() => {
-		const handleClickOutside = (event: MouseEvent) => {
-			if (
-				sportDropdownRef.current &&
-				!sportDropdownRef.current.contains(event.target as Node)
-			) {
-				setShowSportDropdown(false);
+		if (!near || geo.status !== "idle" || autoLocate.current) return;
+		autoLocate.current = true;
+		void geo.locate().then(({ coords, status }) => {
+			if (!coords) {
+				toast.error(geoError(status));
+				update({ near: null, r: null, sort: null });
 			}
-			if (
-				dateDropdownRef.current &&
-				!dateDropdownRef.current.contains(event.target as Node)
-			) {
-				setShowDateDropdown(false);
-			}
-		};
-		document.addEventListener("mousedown", handleClickOutside);
-		return () => document.removeEventListener("mousedown", handleClickOutside);
-	}, []);
+		});
+	}, [near, geo.status, geo.locate, update]);
 
-	// Сервер уже фильтрует по sportId/датам — клиентская фильтрация не нужна.
-	const filteredRequests = requests;
-
-	const formatDateTime = (isoString: string) => {
-		try {
-			const date = new Date(isoString);
-			const day = String(date.getDate()).padStart(2, "0");
-			const month = String(date.getMonth() + 1).padStart(2, "0");
-			const year = date.getFullYear();
-			const hours = String(date.getHours()).padStart(2, "0");
-			const minutes = String(date.getMinutes()).padStart(2, "0");
-			return `${day}.${month}.${year}, ${hours}:${minutes}`;
-		} catch {
-			return isoString;
+	const toggleNear = async () => {
+		if (near) {
+			update({ near: null, r: null, sort: null });
+			return;
 		}
+		const result = geo.coords ? { coords: geo.coords, status: "ready" as GeoStatus } : await geo.locate();
+		if (result.coords) update({ near: "1" });
+		else toast.error(geoError(result.status));
 	};
 
+	const { data: sports = [] } = useSports();
+	const range = useMemo(() => dateRange(when), [when]);
+	const coords = near ? geo.coords : null;
+
+	const feed = useActiveRequests(
+		{
+			sportId: sport || null,
+			startDate: range.startDate,
+			endDate: range.endDate,
+			near: coords,
+			radiusMeters: near ? radiusKm * 1000 : undefined,
+		},
+		!near || !!coords,
+	);
+
+	const entries = useMemo<FeedEntry[]>(() => {
+		const q = urlQuery.toLowerCase();
+		const list = (feed.data ?? [])
+			.filter((r) => !q || r.title.toLowerCase().includes(q) || r.addressText?.toLowerCase().includes(q))
+			.map((request) => ({
+				request,
+				distance: coords ? distanceMeters(coords, { lat: request.latitude, lon: request.longitude }) : null,
+			}));
+		if (coords && !sortByDate) list.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
+		else list.sort((a, b) => new Date(a.request.eventDate).getTime() - new Date(b.request.eventDate).getTime());
+		return list;
+	}, [feed.data, urlQuery, coords, sortByDate]);
+
+	const groups = useMemo(() => {
+		if (coords && !sortByDate) return null;
+		const byDay = new Map<string, FeedEntry[]>();
+		for (const entry of entries) {
+			const key = dayKey(entry.request.eventDate);
+			byDay.set(key, [...(byDay.get(key) ?? []), entry]);
+		}
+		return [...byDay.entries()].map(([key, items]) => ({ key, date: items[0].request.eventDate, items }));
+	}, [entries, coords, sortByDate]);
+
+	const activeFilters = [sport, when !== "all", near, urlQuery].filter(Boolean).length;
+
+	const resetFilters = () => {
+		setSearch("");
+		setParams(new URLSearchParams(), { replace: true });
+	};
+
+	const waiting = feed.isPending || (near && !coords);
+
+	let emptyDescription: ReactNode = "Пока никто не открыл набор. Создайте свою игру — её увидят все игроки.";
+	if (urlQuery) emptyDescription = `По запросу «${urlQuery}» ничего не нашлось. Проверьте написание или сбросьте фильтры.`;
+	else if (near) emptyDescription = `В радиусе ${radiusKm} км нет открытых игр. Увеличьте радиус или посмотрите игры по всему городу.`;
+	else if (activeFilters > 0) emptyDescription = "Под эти фильтры игр нет. Измените их — или создайте игру сами.";
+
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
-				<div className="flex-1 p-7 overflow-y-auto">
-					<HeaderMenu />
+		<div className="animate-fade-in-up">
+			<PageHeader
+				eyebrow="Лента игр"
+				title="Найдите игру"
+				description="Игры с открытым набором. Выберите вид спорта и время — или ищите рядом с собой."
+				hideActionsOnMobile
+				actions={
+					<Button asChild size="lg">
+						<Link to="/requests/create">
+							<Plus />
+							Создать игру
+						</Link>
+					</Button>
+				}
+			/>
 
-					<div className="rounded-[10px] bg-[#797777]/50 p-8 min-h-[918px]">
-						<div className="flex items-center justify-between mb-8">
-							<h1 className="text-white text-[50px] font-light">Заявки</h1>
-
-							<div className="flex gap-4">
-								{/* Sport Filter */}
-								<div className="relative" ref={sportDropdownRef}>
-									<button
-										onClick={() => setShowSportDropdown((v) => !v)}
-										className="w-[380px] h-[76px] rounded-[20px] border-[2.6px] border-black bg-[#D9D9D9]/40 flex items-center justify-center px-6"
-									>
-										<span className="text-white text-[32px] font-light">
-											{sportFilter}
-										</span>
-									</button>
-
-									{showSportDropdown && (
-										<div className="absolute top-[88px] left-0 w-[380px] bg-[#2a2a2a] border-[2.6px] border-black rounded-[20px] shadow-lg z-50 max-h-[400px] overflow-y-auto">
-											{availableSportOptions.map((sport) => (
-												<button
-													key={sport}
-													onClick={() => {
-														setSportFilter(sport);
-														setShowSportDropdown(false);
-													}}
-													className="w-full px-6 py-4 text-left text-white text-[20px] font-light hover:bg-[#3a3a3a] transition-colors border-b border-white/20 last:border-b-0"
-												>
-													{sport}
-												</button>
-											))}
-										</div>
-									)}
-								</div>
-
-								{/* Date Filter */}
-								<div className="relative" ref={dateDropdownRef}>
-									<button
-										onClick={() => setShowDateDropdown((v) => !v)}
-										className="w-[380px] h-[76px] rounded-[20px] border-[2.6px] border-black bg-[#D9D9D9]/40 flex items-center justify-center px-6"
-									>
-										<span className="text-white text-[32px] font-light">
-											{dateFilter}
-										</span>
-									</button>
-
-									{showDateDropdown && (
-										<div className="absolute top-[88px] left-0 w-[380px] bg-[#2a2a2a] border-[2.6px] border-black rounded-[20px] shadow-lg z-50 max-h-[400px] overflow-y-auto">
-											{DATE_FILTERS.map((date) => (
-												<button
-													key={date}
-													onClick={() => {
-														setDateFilter(date);
-														setShowDateDropdown(false);
-													}}
-													className="w-full px-6 py-4 text-left text-white text-[20px] font-light hover:bg-[#3a3a3a] transition-colors border-b border-white/20 last:border-b-0"
-												>
-													{date}
-												</button>
-											))}
-										</div>
-									)}
-								</div>
-							</div>
-						</div>
-
-						{isLoading && (
-							<div className="text-white text-center text-3xl py-10">
-								Загрузка...
-							</div>
-						)}
-
-						{!isLoading && error && (
-							<div className="text-red-400 text-center text-3xl py-10">
-								Ошибка загрузки:{" "}
-								{error instanceof Error ? error.message : String(error)}
-							</div>
-						)}
-
-						{!isLoading && !error && filteredRequests.length === 0 && (
-							<div className="text-white text-center text-3xl py-10">
-								Нет запланированных заявок, соответствующих текущим фильтрам.
-							</div>
-						)}
-
-						{!isLoading && !error && filteredRequests.length > 0 && (
-							<div className="space-y-0 max-h-[600px] overflow-y-auto pr-2">
-								{filteredRequests.map((request) => (
-									<div
-										key={request.id}
-										className="border-[0.5px] border-white rounded-[30px] px-6 py-4 flex flex-col lg:flex-row items-start lg:items-center justify-between transition-colors hover:bg-white/10 mb-3"
-									>
-										<div className="flex-1">
-											<button
-												onClick={() => navigate(`/requests/${request.id}`)}
-												className="text-left w-full"
-											>
-												<h3 className="text-white text-[20px] font-light mb-1">
-													{request.title}
-												</h3>
-											</button>
-											<p className="text-white text-[15px] font-light">
-												{request.status ?? "Активна"}
-											</p>
-										</div>
-
-										<div className="flex items-center gap-3 flex-wrap">
-											<div className="border border-white rounded-[50px] px-4 py-1.5 min-w-[226px] text-center">
-												<span className="text-white text-[15px] font-light">
-													{request.addressText}
-												</span>
-											</div>
-
-											<div className="border border-white rounded-[50px] px-4 py-1.5 min-w-[165px] text-center">
-												<span className="text-white text-base font-light">
-													{formatDateTime(request.eventDate)}
-												</span>
-											</div>
-
-											<div className="border border-white rounded-[50px] px-4 py-1.5 min-w-[165px] text-center">
-												<span className="text-white text-[15px] font-light">
-													Игроков: {request.currentPlayers}/{request.maxPlayers}
-												</span>
-											</div>
-
-											<div className="border border-white rounded-[50px] px-4 py-1.5 min-w-[106px] text-center">
-												<span className="text-white text-[15px] font-light">
-													{request.sportName}
-												</span>
-											</div>
-										</div>
-									</div>
-								))}
-							</div>
-						)}
-
-						<div className="flex justify-center mt-14">
+			<section aria-label="Фильтры" className="surface mb-6 space-y-4 p-3 sm:p-4">
+				<div className="flex flex-col gap-2 sm:flex-row">
+					<div className="relative flex-1">
+						<Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+						<Input
+							type="search"
+							value={search}
+							onChange={(e) => setSearch(e.target.value)}
+							placeholder="Название или адрес"
+							aria-label="Поиск по названию или адресу"
+							className="pl-10 pr-10 [&::-webkit-search-cancel-button]:hidden"
+						/>
+						{search && (
 							<button
-								onClick={() => navigate("/requests/create")}
-								className="px-8 py-3 bg-[#4182F9] rounded-[25px] text-white text-[22px] font-normal hover:bg-[#3571e8] transition-colors shadow-[0_8px_4px_rgba(0,0,0,0.5)]"
+								type="button"
+								onClick={() => setSearch("")}
+								aria-label="Очистить поиск"
+								className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
 							>
-								Создать заявку
+								<X className="size-4" />
 							</button>
-						</div>
+						)}
+					</div>
+					<div className="flex gap-2">
+						<Button
+							type="button"
+							variant={near ? "default" : "secondary"}
+							className="h-11 flex-1 sm:flex-none"
+							onClick={toggleNear}
+							loading={geo.status === "locating"}
+							aria-pressed={near}
+						>
+							<LocateFixed />
+							Рядом со мной
+						</Button>
+						{near && (
+							<Select value={String(radiusKm)} onValueChange={(value) => update({ r: value })}>
+								<SelectTrigger className="w-[124px]" aria-label="Радиус поиска">
+									<SelectValue />
+								</SelectTrigger>
+								<SelectContent>
+									{RADII_KM.map((km) => (
+										<SelectItem key={km} value={String(km)}>
+											до {km} км
+										</SelectItem>
+									))}
+								</SelectContent>
+							</Select>
+						)}
 					</div>
 				</div>
+
+				<FilterRow label="Спорт">
+					<Chip active={!sport} onClick={() => update({ sport: null })}>
+						Все
+					</Chip>
+					{sports.map((s) => (
+						<Chip key={s.id} active={sport === s.id} onClick={() => update({ sport: sport === s.id ? null : s.id })}>
+							<span aria-hidden>{sportEmoji(s.name)}</span>
+							{s.name}
+						</Chip>
+					))}
+				</FilterRow>
+
+				<FilterRow label="Когда">
+					{DATE_OPTIONS.map((option) => (
+						<Chip
+							key={option.key}
+							active={when === option.key}
+							onClick={() => update({ when: option.key === "all" ? null : option.key })}
+						>
+							{option.label}
+						</Chip>
+					))}
+				</FilterRow>
+			</section>
+
+			<div className="mb-4 flex min-h-9 flex-wrap items-center justify-between gap-3">
+				<p className="text-sm text-muted-foreground" aria-live="polite">
+					{waiting ? (
+						"Ищем игры…"
+					) : (
+						<>
+							{plural(entries.length, ["Найдена", "Найдено", "Найдено"])}{" "}
+							<span className="font-semibold text-foreground">{entries.length}</span>{" "}
+							{plural(entries.length, ["игра", "игры", "игр"])}
+							{near && ` в радиусе ${radiusKm} км`}
+						</>
+					)}
+				</p>
+				<div className="flex items-center gap-2">
+					{near && (
+						<Segmented
+							size="sm"
+							label="Сортировка"
+							value={sortByDate ? "date" : "distance"}
+							onChange={(value) => update({ sort: value === "date" ? "date" : null })}
+							options={[
+								{ value: "distance", label: "Ближе" },
+								{ value: "date", label: "Раньше" },
+							]}
+						/>
+					)}
+					{activeFilters > 0 && (
+						<Button variant="ghost" size="sm" onClick={resetFilters}>
+							<RotateCcw />
+							Сбросить
+						</Button>
+					)}
+				</div>
+			</div>
+
+			{feed.isError && !feed.data ? (
+				<Callout variant="destructive" icon={<AlertTriangle />} title="Не удалось загрузить игры">
+					<p>{errorMessage(feed.error)}</p>
+					<Button variant="link" size="sm" className="mt-1" onClick={() => feed.refetch()}>
+						Повторить
+					</Button>
+				</Callout>
+			) : waiting ? (
+				<RequestGrid>
+					{Array.from({ length: 6 }, (_, i) => (
+						<RequestTileSkeleton key={i} />
+					))}
+				</RequestGrid>
+			) : entries.length === 0 ? (
+				<div className="surface">
+					<EmptyState
+						icon={<SearchX />}
+						title="Ничего не нашлось"
+						description={emptyDescription}
+						action={
+							<>
+								{activeFilters > 0 && (
+									<Button variant="secondary" onClick={resetFilters}>
+										<RotateCcw />
+										Сбросить фильтры
+									</Button>
+								)}
+								<Button asChild>
+									<Link to="/requests/create">
+										<Plus />
+										Создать игру
+									</Link>
+								</Button>
+							</>
+						}
+					/>
+				</div>
+			) : (
+				<div className={cn("transition-opacity duration-300", feed.isPlaceholderData && "opacity-60")}>
+					{groups ? (
+						<div className="space-y-8">
+							{groups.map((group) => (
+								<section key={group.key} aria-label={formatDay(group.date)}>
+									<h2 className="mb-3 flex items-baseline gap-2">
+										<span className="font-display text-base font-semibold">{formatDay(group.date)}</span>
+										<span className="text-sm text-muted-foreground">{formatWeekday(group.date)}</span>
+										<span className="ml-auto text-xs text-muted-foreground">
+											{group.items.length} {plural(group.items.length, ["игра", "игры", "игр"])}
+										</span>
+									</h2>
+									<RequestGrid>
+										{group.items.map((entry, i) => (
+											<RequestTile
+												key={entry.request.id}
+												request={entry.request}
+												distance={entry.distance}
+												index={i}
+											/>
+										))}
+									</RequestGrid>
+								</section>
+							))}
+						</div>
+					) : (
+						<RequestGrid>
+							{entries.map((entry, i) => (
+								<RequestTile key={entry.request.id} request={entry.request} distance={entry.distance} index={i} />
+							))}
+						</RequestGrid>
+					)}
+
+					<div className="mt-10 flex flex-col items-center gap-3 rounded-2xl border border-dashed border-primary/25 bg-primary/[0.04] p-6 text-center sm:flex-row sm:text-left">
+						<span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
+							<Sparkles className="size-5" />
+						</span>
+						<div className="flex-1">
+							<p className="font-semibold">Не нашли подходящую игру?</p>
+							<p className="text-sm text-muted-foreground">Создайте свою — она сразу появится в ленте у игроков.</p>
+						</div>
+						<Button asChild variant="outline">
+							<Link to="/requests/create">
+								<Plus />
+								Создать игру
+							</Link>
+						</Button>
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function FilterRow({ label, children }: { label: string; children: ReactNode }) {
+	return (
+		<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
+			<span className="shrink-0 text-xs font-semibold uppercase tracking-[0.12em] text-muted-foreground sm:w-16 sm:pt-2.5">
+				{label}
+			</span>
+			<div className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 scrollbar-none sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
+				{children}
 			</div>
 		</div>
 	);

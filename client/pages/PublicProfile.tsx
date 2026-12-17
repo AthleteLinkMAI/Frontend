@@ -1,56 +1,113 @@
-import { useParams, useSearchParams } from "react-router-dom";
-import { usePublicProfile } from "@/hooks/usePublicProfile";
-import HeaderMenu from "@/components/HeaderMenu";
-import ProfileCard from "@/components/ProfileCard";
-import { CornerWidgets } from "@/components/CornerWidgets";
-import { MessageWidget } from "@/components/widgets/MessageWidget";
-import { ReportWidget } from "@/components/widgets/ReportWidget";
+import { useState } from "react";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Flag, MessageCircle, ShieldCheck, UserX } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/common/EmptyState";
+import { ChatSheet } from "@/components/chat/ChatSheet";
+import { isStaffRole } from "@/components/layout/nav";
+import { fullNameOf, ProfileSkeleton, ProfileView } from "@/components/profile/ProfileView";
+import { ReportDialog, type ReportTarget } from "@/components/reports/ReportDialog";
 import { useAuth } from "@/hooks/useAuth";
+import { useIsDesktop } from "@/hooks/useMediaQuery";
+import { useProfileCommon } from "@/hooks/usePublicProfile";
+import { errorMessage } from "@/lib/errors";
+
+const POLICY_LOCK: Record<string, string> = {
+	NO_ONE: "Пользователь закрыл личные сообщения.",
+};
 
 export default function PublicProfile() {
-    const { userId } = useParams<{ userId: string }>();
-    const { data: profile, isLoading, isError } = usePublicProfile(userId);
-    const [search] = useSearchParams();
-    const activityRequestId = search.get("activityRequestId");
-    const { user } = useAuth();
+	const { userId } = useParams<{ userId: string }>();
+	const [search] = useSearchParams();
+	// ссылка из чата игры может сразу указать, где искать сообщение
+	const activityRequestId = search.get("activityRequestId") ?? undefined;
+	const { user } = useAuth();
+	const isDesktop = useIsDesktop();
+	const common = useProfileCommon(userId);
+	const [chatOpen, setChatOpen] = useState(false);
+	const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
 
-    const isSelf = !!user && !!userId && user.id === userId;
+	if (user && userId && user.id === userId) return <Navigate to="/profile" replace />;
+	if (common.isPending) return <ProfileSkeleton />;
 
-    return (
-        <div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-            <div className="flex-1 p-7 overflow-y-auto">
-                <HeaderMenu />
+	if (common.isError || !userId) {
+		return (
+			<div className="surface">
+				<EmptyState
+					icon={<UserX />}
+					title="Профиль не найден"
+					description={common.error ? errorMessage(common.error) : "Возможно, ссылка устарела или аккаунт удалён."}
+					action={
+						<Button asChild variant="secondary">
+							<Link to="/leaderboard">К рейтингу игроков</Link>
+						</Button>
+					}
+				/>
+			</div>
+		);
+	}
 
-                {isLoading && (
-                    <div className="flex items-center justify-center py-24">
-                        <p className="text-white text-2xl">Загрузка профиля...</p>
-                    </div>
-                )}
+	const profile = common.data;
+	const policy = profile.messagePolicy;
+	const nickname = profile.nickname;
+	const staff = isStaffRole(user?.role);
 
-                {!isLoading && (isError || !profile) && (
-                    <div className="flex items-center justify-center py-24">
-                        <p className="text-red-400 text-2xl">Ошибка загрузки профиля.</p>
-                    </div>
-                )}
+	return (
+		<div className="animate-fade-in-up">
+			<ProfileView
+				userId={userId}
+				common={profile}
+				isSelf={false}
+				actions={
+					<>
+						<Button onClick={() => setChatOpen(true)}>
+							<MessageCircle />
+							Написать
+						</Button>
+						{staff && (
+							<Button asChild variant="secondary">
+								<Link to={`/admin/users?userId=${userId}`}>
+									<ShieldCheck />
+									Модерировать
+								</Link>
+							</Button>
+						)}
+						<Button
+							variant="ghost"
+							className="text-muted-foreground hover:text-destructive"
+							onClick={() =>
+								setReportTarget({ responderId: userId, responderName: `@${nickname}`, activityRequestId })
+							}
+						>
+							<Flag />
+							Пожаловаться
+						</Button>
+					</>
+				}
+			/>
 
-                {!isLoading && !isError && profile && (
-                    <div className="w-full max-w-[1400px] mx-auto">
-                        <ProfileCard profile={profile} />
-                    </div>
-                )}
-            </div>
+			<ChatSheet
+				open={chatOpen}
+				onOpenChange={setChatOpen}
+				side={isDesktop ? "right" : "bottom"}
+				kind="private"
+				targetId={userId}
+				title={fullNameOf(profile) ?? `@${nickname}`}
+				subtitle={`@${nickname} · личные сообщения`}
+				currentUserId={user?.id}
+				canRead
+				canWrite={policy !== "NO_ONE"}
+				readOnlyReason={POLICY_LOCK[policy ?? ""]}
+				names={{ [userId]: nickname, ...(user ? { [user.id]: user.nickname } : {}) }}
+				emptyHint={
+					policy === "ONLY_FRIENDS"
+						? "Пользователь принимает сообщения только от друзей."
+						: `Начните переписку с @${nickname}.`
+				}
+			/>
 
-            {!isLoading && !isError && profile && !isSelf && userId && (
-                <CornerWidgets>
-                    <MessageWidget targetId={userId} mode="private" />
-                    {activityRequestId && (
-                        <ReportWidget
-                            responderId={userId}
-                            activityRequestId={activityRequestId}
-                        />
-                    )}
-                </CornerWidgets>
-            )}
-        </div>
-    );
+			<ReportDialog target={reportTarget} currentUserId={user?.id} onClose={() => setReportTarget(null)} />
+		</div>
+	);
 }

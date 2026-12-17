@@ -2,10 +2,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, refreshAccessToken } from "@/lib/apiClient";
+import { isApiStatus } from "@/lib/errors";
 import { tokenStorage } from "@/lib/tokenStorage";
 
 
-const ME_QUERY_KEY = ["auth-user"] as const;
+export const ME_QUERY_KEY = ["auth-user"] as const;
+
+// Переход в react-router идёт через startTransition, и после выхода ProtectedRoute успевал отправить на /login
+// раньше, чем открывалась главная. Сразу после выхода или удаления аккаунта он ведёт на главную
+let signedOutAt = 0;
+export const justSignedOut = () => Date.now() - signedOutAt < 3000;
+const PROFILE_WAIT_ATTEMPTS = 12;
 
 
 export type MessagePolicy = "NO_ONE" | "ONLY_FRIENDS" | "EVERYBODY";
@@ -38,6 +45,14 @@ interface RegisterPayload {
 }
 
 
+// auth-service не удаляет учётную запись, пока у неё остаются refresh-токены (внешний ключ в БД), —
+// поэтому сначала завершаем все сеансы. Access-токен при этом продолжает действовать до удаления
+async function deleteAccount() {
+	await api.delete<void>("session/all");
+	await api.delete<void>("user");
+}
+
+
 async function fetchMe(): Promise<User | null> {
 	// После перезагрузки access-токена в памяти нет — восстанавливаем его по refresh-cookie
 	if (!tokenStorage.getAccess() && !(await refreshAccessToken())) {
@@ -51,17 +66,6 @@ export function useAuth() {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
 
-	//MOCK
-	// const user = {
-	// 		id: "Azaza_id",
-	// 		nickname: "Azaza",
-	// 		name: "Олег",
-	// 		surname: "Тинькоф",
-	// 		email: "oleg@mail,com",
-	// 		isVerified: true,
-	// 		age: 23,
-	// 		birthdate: "2026-10-27",
-	// 	};
 
 	const { data: user, isLoading, refetch } = useQuery({
 		queryKey: ME_QUERY_KEY,
@@ -75,11 +79,11 @@ export function useAuth() {
 	useEffect(() => {
 		const onLogout = () => {
 			tokenStorage.clear();
-			queryClient.setQueryData(["auth-user"], null);
+			queryClient.setQueryData(ME_QUERY_KEY, null);
 		};
 		window.addEventListener("auth:logout", onLogout);
 		return () => window.removeEventListener("auth:logout", onLogout);
-	}, [navigate, queryClient]);
+	}, [queryClient]);
 
 
 	const login = useCallback(
@@ -99,8 +103,11 @@ export function useAuth() {
 			}
 
 			const me = await queryClient.fetchQuery({
-				queryKey:ME_QUERY_KEY,
-				queryFn: fetchMe
+				queryKey: ME_QUERY_KEY,
+				queryFn: fetchMe,
+				// Профиль новому пользователю profile-service создаёт через Kafka — после регистрации ждём его несколько секунд
+				retry: (failureCount, error) => isApiStatus(error, 404) && failureCount < PROFILE_WAIT_ATTEMPTS,
+				retryDelay: 700,
 			});
 
 			if (!me) {
@@ -121,9 +128,22 @@ export function useAuth() {
 			await api.post<void>("user", payload, {
 				skipAuth: true,
 			});
-			await login(payload.email, payload.password);
+			try {
+				await login(payload.email, payload.password);
+			} catch (err) {
+				if (!isApiStatus(err, 404) || !tokenStorage.getAccess()) throw err;
+				// auth-service проверяет только почту, а профиль с занятым никнеймом profile-service не создаёт.
+				// Откатываем регистрацию, чтобы почту можно было использовать снова
+				await deleteAccount().catch(() => undefined);
+				tokenStorage.clear();
+				queryClient.setQueryData(ME_QUERY_KEY, null);
+				throw new ApiError(409, {
+					code: "PROFILE_NOT_CREATED",
+					message: "User with this nickname already exists",
+				});
+			}
 		},
-		[login]
+		[login, queryClient]
 	);
 
 
@@ -133,9 +153,10 @@ export function useAuth() {
 		} catch {
 			//Неважно
 		} finally {
+			signedOutAt = Date.now();
 			tokenStorage.clear();
 			queryClient.setQueryData(ME_QUERY_KEY, null);
-			navigate("/");
+			navigate("/", { replace: true });
 		}
 	}, [navigate, queryClient]);
 
@@ -179,7 +200,8 @@ export function useAuth() {
 			nickname: string,
 			name: string | null,
 			surname: string | null,
-			birthdate: string
+			birthdate: string,
+			messagePolicy?: MessagePolicy,
 		) => {
 			await api.put<void>("user",
 				{
@@ -188,19 +210,19 @@ export function useAuth() {
 					"surname": surname,
 					"birthdate": birthdate,
 					// обязателен в profile-service — передаём текущую настройку пользователя
-					"messagePolicy": queryClient.getQueryData<User>(ME_QUERY_KEY)?.messagePolicy,
+					"messagePolicy": messagePolicy ?? queryClient.getQueryData<User>(ME_QUERY_KEY)?.messagePolicy,
 				});
 			await queryClient.invalidateQueries({ queryKey: ME_QUERY_KEY });
 		},
 		[queryClient]
 	)
 
-	const deleteUser = useCallback( async () => {
-		await api.delete("user");
+	const deleteUser = useCallback(async () => {
+		await deleteAccount();
+		signedOutAt = Date.now();
 		tokenStorage.clear();
 		queryClient.setQueryData(ME_QUERY_KEY, null);
 		queryClient.invalidateQueries({queryKey: ME_QUERY_KEY});
-		console.log("Deleting account...");
 		navigate("/", { replace: true });
 	}, [queryClient, navigate]);
 
@@ -220,19 +242,4 @@ export function useAuth() {
 		deleteUser
 	};
 	
-	// return {
-	// 	user,
-	// 	isLoading: false,
-	// 	isAuth: !!user,
-	// 	login: (data: any) => {console.log("login:", data)},
-	// 	register: (data: any) => {console.log("register:", data)},
-	// 	logoutUser: () => {console.log("logout")},
-	// 	refetchUser: (data: any) => {console.log("refetch:", data)},
-	// 	sendPasswordResetCode: (data: any) => {console.log("sendPasswordResetCode:", data)},
-	// 	confirmPasswordReset: (data: any) => {console.log("confirmPasswordReset:", data)},
-	// 	changePassword: (...data: any) => {console.log("changePassword:", data)},
-	// 	changeEmail: (data: any) => {console.log("changeEmail:", data)},
-	// 	updateUser: (...data: any) => {console.log("updateUser:", data)},
-	// 	deleteUser: () => {console.log("deleteUser: null")},
-	// };
 }

@@ -7,6 +7,7 @@ export interface Sport {
 	minPlayers: number;
 	maxPlayers: number;
 	iconUrl: string;
+	isPlayable?: boolean;
 }
 
 export function useSports() {
