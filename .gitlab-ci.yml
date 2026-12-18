@@ -47,7 +47,7 @@ deploy-job:
     - chmod 600 ~/.ssh/id_ed25519
   script:
     - ssh -i ~/.ssh/id_ed25519 root@$SSH_REMOTE_HOST "
-      cd /project/athletelink &&
+      cd /projects/athletelink &&
       docker compose pull frontend &&
       docker compose up -d --no-deps frontend
       "
