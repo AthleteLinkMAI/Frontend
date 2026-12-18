@@ -2,9 +2,10 @@ stages:
   - build
   - deploy
 
+# The same Docker Hub repository as the other AthleteLink images; the server runs it from its docker compose
 variables:
-  DOCKERHUB_USER: tr0f1mka
-  DOCKERHUB_REPOSITORY_NAME: athletelink-frontend
+  DOCKERHUB_USER: kekishev
+  DOCKERHUB_REPOSITORY_NAME: athlete-link-frontend
 
 .docker_template:
   services:
@@ -15,16 +16,19 @@ variables:
   before_script:
     - docker -v
     - docker info
-    - docker login docker.io -u "$FRONTEND_LOGIN" -p "$FRONTEND_PASSWORD"
+    - docker login docker.io -u "$DOCKERHUB_LOGIN" -p "$DOCKERHUB_PASSWORD"
 
+# VITE_* values are baked into the bundle at build time, so they come from GitLab variables
 build-job:
   image: docker:27
   stage: build
   extends: .docker_template
   script:
-    - | 
+    - 'test -n "$VITE_API_URL" || { echo "Set the VITE_API_URL variable in GitLab"; exit 1; }'
+    - |
       docker build \
       --build-arg VITE_API_URL="$VITE_API_URL" \
+      --build-arg VITE_BASE_PATH="$VITE_BASE_PATH" \
       --build-arg VITE_API_KEY_YANDEX_MAP="$VITE_API_KEY_YANDEX_MAP" \
       -t $DOCKERHUB_USER/$DOCKERHUB_REPOSITORY_NAME:latest .
     - docker push $DOCKERHUB_USER/$DOCKERHUB_REPOSITORY_NAME:latest
@@ -43,11 +47,9 @@ deploy-job:
     - chmod 600 ~/.ssh/id_ed25519
   script:
     - ssh -i ~/.ssh/id_ed25519 root@$SSH_REMOTE_HOST "
-      docker stop  athlete-link-frontend || true &&
-      docker rm    athlete-link-frontend || true &&
-      docker image rm $DOCKERHUB_USER/$DOCKERHUB_REPOSITORY_NAME:latest || true &&
-      docker run -d --name athlete-link-frontend -p 8079:8080 $DOCKERHUB_USER/$DOCKERHUB_REPOSITORY_NAME
+      cd /projects/athletelink &&
+      docker compose pull frontend &&
+      docker compose up -d --no-deps frontend
       "
   only:
     - main
-  when: manual

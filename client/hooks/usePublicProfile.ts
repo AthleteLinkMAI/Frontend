@@ -1,7 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/apiClient";
-import { useSports } from "@/hooks/useSports";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
+import { api, ApiError } from "@/lib/apiClient";
+import type { GameOutcome } from "@/hooks/useRequestDetail";
+import type { MessagePolicy, UserRole } from "@/hooks/useAuth";
+
+// Публичные данные пользователя из GET /user?userIds=
 export interface CommonStatsDto {
 	id: string;
 	nickname: string;
@@ -9,81 +12,133 @@ export interface CommonStatsDto {
 	surname: string | null;
 	age: number;
 	registrationDate: string;
+	role?: UserRole;
+	isVerified?: boolean;
+	messagePolicy?: MessagePolicy;
 }
 
-export interface BestSportDto {
+export interface RankDto {
+	name: string;
+	tier: number;
+	scoreMin: number;
+	scoreMax: number;
+}
+
+export interface PlayerSummary {
+	sportsPlayed: number;
+	roundsPlayed: number;
+	wins: number;
+	losses: number;
+	draws: number;
+}
+
+export interface BestSport {
 	sportId: string;
 	score: number;
-	nextRankScore: number;
+	nextRankScore: number | null;
 	leaderboardPlace: number;
 	wins: number;
 	winRatePercent: number;
-	rank: { name: string; tier: number; scoreMin: number; scoreMax: number };
+	rank: RankDto;
 }
 
-export interface OtherSportDto {
+export interface OtherSport {
 	sportId: string;
 	score: number;
-	nextRankScore: number;
-	rank: { name: string; tier: number; scoreMin: number; scoreMax: number };
+	nextRankScore: number | null;
+	rank: RankDto;
 }
 
-export type BestSportWithName = BestSportDto & { sportName: string };
-export type OtherSportWithName = OtherSportDto & { sportName: string };
-
-export interface PublicProfile {
-	common: CommonStatsDto;
-	bestSport: BestSportWithName | null;
-	otherSports: OtherSportWithName[];
+export interface PlayerRound {
+	roundResultId: string;
+	activityRequestId: string;
+	roundNumber: number;
+	sportId: string;
+	outcome: GameOutcome;
+	ratingChange: number | null;
+	createdAt: string;
 }
 
-interface RawProfile {
-	common: CommonStatsDto;
-	bestSport: BestSportDto | null;
-	otherSports: OtherSportDto[];
+export interface PlayerStats {
+	summary: PlayerSummary | null;
+	bestSport: BestSport | null;
+	otherSports: OtherSport[];
 }
 
-export function usePublicProfile(userId: string | undefined) {
-	const { data: sports } = useSports();
+// Пока игрок не сыграл ни одного раунда, game-service отвечает 404 «Player not found»
+async function orEmpty<T>(promise: Promise<T>, empty: T): Promise<T> {
+	try {
+		return (await promise) ?? empty;
+	} catch (err) {
+		if (err instanceof ApiError && err.status === 404) return empty;
+		throw err;
+	}
+}
 
+export function useProfileCommon(userId: string | undefined) {
 	return useQuery({
-		queryKey: ["public-profile", userId],
-		queryFn: async (): Promise<RawProfile> => {
-			if (!userId) throw new Error("No userId");
-
-			const [commonArr, bestSport, otherSports] = await Promise.all([
-				api.get<CommonStatsDto[]>(`user?userIds=${userId}`),
-				api.get<BestSportDto>(`players/${userId}/best-sport`).catch(() => null),
-				api.get<OtherSportDto[]>(`players/${userId}/other-sports`).catch(() => []),
-			]);
-
-			if (!commonArr || commonArr.length === 0) {
-				throw new Error("No common data about user");
-			}
-
-			return {
-				common: commonArr[0],
-				bestSport: bestSport ?? null,
-				otherSports: otherSports ?? [],
-			};
-		},
-		select: (raw): PublicProfile => {
-			const nameById = new Map((sports ?? []).map((s) => [s.id, s.name]));
-
-			const enrich = <T extends { sportId: string }>(
-				item: T | null
-			): (T & { sportName: string }) | null =>
-				item ? { ...item, sportName: nameById.get(item.sportId) ?? "" } : null;
-
-			return {
-				common: raw.common,
-				bestSport: enrich(raw.bestSport),
-				otherSports: raw.otherSports.map(
-					(s) => ({ ...s, sportName: nameById.get(s.sportId) ?? "" })
-				),
-			};
+		queryKey: ["profile", userId],
+		queryFn: async () => {
+			const list = await api.get<CommonStatsDto[]>(`user?userIds=${userId}`);
+			if (!list?.length) throw new ApiError(404, { message: "User not found" });
+			return list[0];
 		},
 		enabled: !!userId,
-		staleTime: 1000 * 60 * 5,
+		staleTime: 60_000,
+	});
+}
+
+export function usePlayerStats(userId: string | undefined) {
+	return useQuery({
+		queryKey: ["player-stats", userId],
+		queryFn: async (): Promise<PlayerStats> => {
+			const [summary, bestSport, otherSports] = await Promise.all([
+				orEmpty(api.get<{ summary: PlayerSummary }>(`players/${userId}`).then((r) => r?.summary ?? null), null),
+				orEmpty(api.get<BestSport | undefined>(`players/${userId}/best-sport`).then((r) => r ?? null), null),
+				orEmpty(api.get<OtherSport[]>(`players/${userId}/other-sports`), []),
+			]);
+			return { summary, bestSport, otherSports };
+		},
+		enabled: !!userId,
+		staleTime: 60_000,
+	});
+}
+
+export const MATCHES_PAGE_SIZE = 10;
+
+export function usePlayerMatches(userId: string | undefined) {
+	return useInfiniteQuery({
+		queryKey: ["player-matches", userId],
+		initialPageParam: 1,
+		queryFn: ({ pageParam }) =>
+			orEmpty(api.get<PlayerRound[]>(`players/${userId}/matches/${pageParam}/${MATCHES_PAGE_SIZE}`), []),
+		getNextPageParam: (last, pages) => (last.length === MATCHES_PAGE_SIZE ? pages.length + 1 : undefined),
+		enabled: !!userId,
+		staleTime: 60_000,
+	});
+}
+
+export interface PlayerSportDetails {
+	sportId: string;
+	roundsPlayed: number;
+	wins: number;
+	losses: number;
+	draws: number;
+	score: number;
+	leaderboardPlace: number;
+	rank: RankDto;
+}
+
+// null — игрок ещё не играл в этот вид спорта
+export function usePlayerSportDetails(userId: string | undefined, sportId: string | null) {
+	return useQuery({
+		queryKey: ["player-stats", userId, "sport", sportId],
+		queryFn: () =>
+			orEmpty(
+				api.get<PlayerSportDetails>(`players/${userId}/sports/${encodeURIComponent(sportId!)}`).then((r) => r ?? null),
+				null,
+			),
+		enabled: !!userId && !!sportId,
+		staleTime: 60_000,
 	});
 }

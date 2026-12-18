@@ -1,46 +1,53 @@
-import { usePublicProfile } from "@/hooks/usePublicProfile"
-import HeaderMenu from "@/components/HeaderMenu";
-import SidebarNav from "@/components/SidebarMenu";
-import { useAuth } from "@/hooks/useAuth";
-import ProfileCard from "@/components/ProfileCard";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CalendarDays, Settings } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
+import { Callout } from "@/components/common/Callout";
+import { ProfileSkeleton, ProfileView } from "@/components/profile/ProfileView";
+import { useAuth } from "@/hooks/useAuth";
+import { useProfileCommon } from "@/hooks/usePublicProfile";
+import { errorMessage } from "@/lib/errors";
 
 export default function Profile() {
-	const { user, isLoading: isAuthLoading } = useAuth();
-	const { data: profile, isLoading, isError } = usePublicProfile(user?.id);
+	const { user } = useAuth();
+	const common = useProfileCommon(user?.id);
 
-	const isProfileLoading = isAuthLoading || isLoading;
+	if (!user || common.isPending) return <ProfileSkeleton />;
+
+	if (common.isError) {
+		return (
+			<Callout variant="destructive" icon={<AlertTriangle />} title="Не удалось загрузить профиль">
+				<p>{errorMessage(common.error)}</p>
+				<Button variant="link" size="sm" className="mt-1" onClick={() => common.refetch()}>
+					Повторить
+				</Button>
+			</Callout>
+		);
+	}
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black to-[#493D02] overflow-y-auto">
-			<div className="flex min-h-screen">
-				<SidebarNav activePage="profile" />
-
-
-				<div className="flex-1 p-7 overflow-y-auto">
-					<HeaderMenu />
-
-					{isProfileLoading && 
-						<div className="flex items-center justify-center py-24">
-							<p className="text-white text-2xl">Загрузка профиля...</p>
-						</div>
-					}
-
-					{!isProfileLoading && (isError || !profile) &&
-						<div className="flex items-center justify-center py-24">
-							<p className="text-red-400 text-2xl">Ошибка загрузки профиля.</p>
-						</div>
-					}
-
-					{!isProfileLoading && !isError && profile &&
-						<div className="w-full max-w-[1400px] mx-auto">
-							<ProfileCard 
-								profile={profile}
-							/>
-						</div>
-					}
-				</div>
-			</div>
+		<div className="animate-fade-in-up">
+			<ProfileView
+				userId={user.id}
+				common={common.data}
+				isSelf
+				actions={
+					<>
+						<Button asChild variant="secondary">
+							<Link to="/my-requests">
+								<CalendarDays />
+								Мои игры
+							</Link>
+						</Button>
+						<Button asChild>
+							<Link to="/settings">
+								<Settings />
+								Редактировать
+							</Link>
+						</Button>
+					</>
+				}
+			/>
 		</div>
 	);
 }

@@ -9,8 +9,11 @@ COPY . .
 
 ARG VITE_API_URL
 ARG VITE_API_KEY_YANDEX_MAP
+# Подпуть, если приложение отдаётся не из корня сайта (например /athletelink/)
+ARG VITE_BASE_PATH=/
 ENV VITE_API_URL=$VITE_API_URL \
-    VITE_API_KEY_YANDEX_MAP=$VITE_API_KEY_YANDEX_MAP
+    VITE_API_KEY_YANDEX_MAP=$VITE_API_KEY_YANDEX_MAP \
+    VITE_BASE_PATH=$VITE_BASE_PATH
 
 # Собираем только клиентскую часть; vite.config.ts кладёт её в dist/spa
 RUN npm run build:client

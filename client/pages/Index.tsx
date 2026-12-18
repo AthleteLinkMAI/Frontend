@@ -1,419 +1,421 @@
-import { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
-import { useAuth } from "@/hooks/useAuth";
-import SmallRequestCard from "@/components/SmallRequestCard";
-import { useActiveRequests } from "@/hooks/useActiveRequests";
+import type { ComponentType, CSSProperties, MouseEvent } from "react";
+import { Link } from "react-router-dom";
+import {
+	ArrowRight,
+	CalendarClock,
+	Check,
+	Compass,
+	Flag,
+	MapPin,
+	MessageCircle,
+	Plus,
+	Search,
+	ShieldCheck,
+	Sparkles,
+	Trophy,
+	Users,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { Logo } from "@/components/common/Logo";
+import { UserAvatar } from "@/components/common/UserAvatar";
+import { RankEmblem } from "@/components/common/badges";
+import { SiteFooter } from "@/components/layout/SiteFooter";
+import { RequestTile, type RequestTileData } from "@/components/request/RequestTile";
+import { useAuth, type User } from "@/hooks/useAuth";
+import { RANK_ORDER, RANKS } from "@/lib/ranks";
+import { sportEmoji } from "@/lib/sports";
+import { cn } from "@/lib/utils";
+
+type Icon = ComponentType<{ className?: string }>;
+
+const SPORTS = ["Футбол", "Баскетбол", "Волейбол", "Шахматы", "Большой теннис", "Настольный теннис"];
+
+const STEPS: { icon: Icon; title: string; text: string }[] = [
+	{
+		icon: Search,
+		title: "Найдите игру",
+		text: "Фильтры по виду спорта, дате и расстоянию — или создайте свою игру за пару минут.",
+	},
+	{
+		icon: Users,
+		title: "Соберитесь вместе",
+		text: "Организатор принимает заявки, а участники договариваются в общем чате игры.",
+	},
+	{
+		icon: Trophy,
+		title: "Получите очки",
+		text: "Организатор вносит результаты раундов, игроки их подтверждают — рейтинг пересчитывается сам.",
+	},
+];
+
+const FEATURES: { icon: Icon; title: string; text: string }[] = [
+	{ icon: MapPin, title: "Игры рядом", text: "Поиск по геолокации и радиусу, место встречи на карте." },
+	{ icon: MessageCircle, title: "Чаты", text: "Общий чат каждой игры и личные сообщения игрокам." },
+	{ icon: ShieldCheck, title: "Честная игра", text: "Спорные результаты разбирают модераторы, а не алгоритм." },
+	{ icon: Flag, title: "Безопасность", text: "Пожаловаться на игрока можно из чата, списка участников или профиля." },
+];
+
+const TRUST = ["Отдельный рейтинг в каждом виде спорта", "Результаты подтверждают сами игроки", "Чат для каждой игры"];
+
+// Ближайшая суббота, 19:00 — чтобы пример игры на обложке всегда был в будущем
+function nextSaturdayEvening(): string {
+	const date = new Date();
+	date.setDate(date.getDate() + ((6 - date.getDay() + 7) % 7 || 7));
+	date.setHours(19, 0, 0, 0);
+	return date.toISOString();
+}
+
+const delay = (ms: number): CSSProperties => ({ animationDelay: `${ms}ms` });
+const FLOATING = "animate-float rounded-2xl border border-border bg-card shadow-[0_20px_40px_-20px_rgb(0_0_0/0.9)]";
+
+function jumpTo(id: string) {
+	return (e: MouseEvent) => {
+		e.preventDefault();
+		document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+	};
+}
 
 export default function Index() {
 	const { user } = useAuth();
-	const navigate = useNavigate();
-
-	const { data: activeRequests = [], isLoading: isRequestsLoading } = useActiveRequests();
-
-	// Состояния для выпадающего списка заявок
-	const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-	const dropdownRef = useRef<HTMLDivElement>(null);
-
-
-	// Закрытие выпадающего меню при клике вне его
-	useEffect(() => {
-		const handleClickOutside = (event: MouseEvent) => {
-			if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
-				setIsDropdownOpen(false);
-			}
-		};
-
-		document.addEventListener('mousedown', handleClickOutside);
-		return () => {
-			document.removeEventListener('mousedown', handleClickOutside);
-		};
-	}, []);
-
-	const scrollToFeatures = () => {
-		const element = document.getElementById("features");
-		element?.scrollIntoView({ behavior: "smooth" });
-	};
-
-	const toggleDropdown = () => {
-		setIsDropdownOpen(!isDropdownOpen);
-	};
-
-	const handleCardClick = (id: string) => {
-		navigate(`/requests/${id}`);
-		setIsDropdownOpen(false);
-	};
 
 	return (
-		<div className="min-h-screen bg-gradient-to-b from-black via-[#312900] to-[#524502]">
-			{/* Header */}
-			<header className="w-full px-8 md:px-16 py-6 flex justify-between items-center relative">
-				<h1 className="text-4xl md:text-5xl lg:text-[56px] font-black text-white tracking-tight leading-[110%] letter-spacing-[-1.68px]">
-				AthleteLink
-				</h1>
+		<div className="relative min-h-dvh overflow-x-hidden">
+			<div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[900px] bg-grid [mask-image:radial-gradient(ellipse_at_top,black_25%,transparent_70%)]" />
+			<div
+				aria-hidden
+				className="pointer-events-none absolute -top-64 left-1/2 h-[640px] w-[1000px] -translate-x-1/2 rounded-full bg-primary/[0.12] blur-[140px]"
+			/>
 
-				{/* Центральный выпадающий список (только для авторизованных) */}
-				{user && (
-				<div className="absolute left-1/2 transform -translate-x-1/2" ref={dropdownRef}>
-					<button
-					onClick={toggleDropdown}
-					className="w-[250px] h-[47px] rounded-[10px] bg-white/50 flex items-center justify-between px-4 hover:bg-white/70 transition-colors relative z-10"
-					>
-					<span className="text-black text-base font-medium">
-						Активные заявки {activeRequests.length > 0 && `(${activeRequests.length})`}
-					</span>
-					<svg
-						className={`w-5 h-5 transform transition-transform ${isDropdownOpen ? 'rotate-180' : ''}`}
-						fill="none"
-						stroke="black"
-						viewBox="0 0 24 24"
-						xmlns="http://www.w3.org/2000/svg"
-					>
-						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-					</svg>
-					</button>
+			<LandingHeader user={user ?? null} />
 
-					{isDropdownOpen && (
-					<div className="absolute top-full mt-2 w-[500px] max-h-[400px] overflow-y-auto bg-[#DDD]/95 backdrop-blur-md rounded-[15px] border border-white/30 shadow-xl z-[9999] p-4">
-						{isRequestsLoading ? (
-						<div className="text-center py-4">
-							<p className="text-black text-sm">Загрузка...</p>
-						</div>
-						) : activeRequests.length === 0 ? (
-						<div className="text-center py-4">
-							<p className="text-black text-sm">Активные заявки отсутствуют</p>
-						</div>
-						) : (
-						<div>
-							<div className="flex justify-between items-center mb-3">
-							<h3 className="text-black text-lg font-medium">Активные заявки ({activeRequests.length})</h3>
-							<button
-								onClick={() => {
-								navigate(`/requests`);
-								setIsDropdownOpen(false);
-								}}
-								className="text-[#4182F9] text-sm hover:underline font-medium"
+			<main className="relative">
+				<Hero user={user ?? null} />
+				<SportsStrip />
+				<HowItWorks />
+				<Ranks user={user ?? null} />
+				<Features />
+				<FinalCta user={user ?? null} />
+			</main>
+
+			<SiteFooter className="relative mx-auto max-w-6xl px-5 pb-8 sm:px-8" />
+		</div>
+	);
+}
+
+function LandingHeader({ user }: { user: User | null }) {
+	const links = [
+		{ id: "how", label: "Как это работает" },
+		{ id: "ranks", label: "Рейтинг" },
+		{ id: "features", label: "Возможности" },
+	];
+	return (
+		<header className="sticky top-0 z-40 border-b border-border/40 bg-background/70 backdrop-blur-xl">
+			<div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
+				<Logo className="[&>span]:hidden sm:[&>span]:inline" />
+				<nav aria-label="Разделы" className="hidden items-center gap-1 md:flex">
+					{links.map((link) => (
+						<a
+							key={link.id}
+							href={`#${link.id}`}
+							onClick={jumpTo(link.id)}
+							className="rounded-lg px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+						>
+							{link.label}
+						</a>
+					))}
+				</nav>
+				<div className="flex items-center gap-2">
+					{user ? (
+						<>
+							<Button asChild size="sm" className="sm:h-10 sm:px-4 sm:text-sm">
+								<Link to="/requests">
+									Открыть приложение
+									<ArrowRight />
+								</Link>
+							</Button>
+							<Link
+								to="/profile"
+								aria-label="Мой профиль"
+								className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 							>
-								Все заявки →
-							</button>
-							</div>
-							<div className="space-y-2">
-							{activeRequests.slice(0, 5).map((request) => (
-								<div
-									key={request.id}
-									onClick={() => handleCardClick(request.id)}
-									className="cursor-pointer"
-								>
-									<SmallRequestCard request={request} />
-								</div>
-							))}
-							{activeRequests.length > 5 && (
-								<div className="text-center">
-								<p className="text-black text-xs mt-2">
-									...и еще {activeRequests.length - 5} заявок
-								</p>
-								<button
-									onClick={() => {
-									navigate("/requests");
-									setIsDropdownOpen(false);
-									}}
-									className="text-[#4182F9] text-xs hover:underline mt-1"
-								>
-									Показать все
-								</button>
-								</div>
-							)}
-							</div>
-						</div>
-						)}
-					</div>
+								<UserAvatar seed={user.id} name={user.nickname} size="sm" />
+							</Link>
+						</>
+					) : (
+						<>
+							<Button asChild variant="ghost" size="sm" className="sm:h-10 sm:px-4 sm:text-sm">
+								<Link to="/login">Войти</Link>
+							</Button>
+							<Button asChild size="sm" className="sm:h-10 sm:px-4 sm:text-sm">
+								<Link to="/register">Регистрация</Link>
+							</Button>
+						</>
 					)}
 				</div>
-				)}
+			</div>
+		</header>
+	);
+}
 
-				<nav className="flex items-center gap-6 md:gap-10">
-				{user ? (
-					<div className="flex items-center gap-4">
-					{/* Search */}
-					<button
-						onClick={() => navigate("/requests")}
-						className="w-[46px] h-[47px] rounded-[10px] bg-white/50 flex items-center justify-center hover:bg-white/70 transition-colors"
-					>
-						<svg
-						className="w-[22px] h-[22px]"
-						viewBox="0 0 22 22"
-						fill="none"
-						xmlns="http://www.w3.org/2000/svg"
-						>
-						<path
-							d="M21.4399 18.1558L15.3026 12.0068C15.9579 10.8276 16.3026 9.50113 16.3041 8.15207C16.3041 6.53974 15.826 4.96362 14.9303 3.62302C14.0345 2.28242 12.7613 1.23755 11.2717 0.620543C9.78213 0.00353215 8.14303 -0.157906 6.56168 0.156643C4.98033 0.471193 3.52777 1.2476 2.38769 2.38769C1.2476 3.52777 0.471193 4.98033 0.156643 6.56168C-0.157906 8.14303 0.00353215 9.78213 0.620543 11.2717C1.23755 12.7613 2.28242 14.0345 3.62302 14.9303C4.96362 15.826 6.53974 16.3041 8.15207 16.3041C9.50113 16.3026 10.8276 15.9579 12.0068 15.3026L18.1558 21.4399C18.6014 21.8215 19.1745 22.0209 19.7607 21.9983C20.3469 21.9756 20.903 21.7326 21.3178 21.3178C21.7326 20.903 21.9756 20.3469 21.9983 19.7607C22.0209 19.1745 21.8215 18.6014 21.4399 18.1558ZM2.32916 8.15207C2.32916 7.00041 2.67067 5.87461 3.3105 4.91704C3.95033 3.95946 4.85974 3.21313 5.92374 2.77241C6.98774 2.33169 8.15853 2.21637 9.28806 2.44105C10.4176 2.66573 11.4551 3.22031 12.2695 4.03465C13.0838 4.849 13.6384 5.88654 13.8631 7.01608C14.0878 8.14561 13.9725 9.3164 13.5317 10.3804C13.091 11.4444 12.3447 12.3538 11.3871 12.9936C10.4295 13.6335 9.30373 13.975 8.15207 13.975C6.60774 13.975 5.12666 13.3615 4.03465 12.2695C2.94265 11.1775 2.32916 9.6964 2.32916 8.15207Z"
-							fill="black"
-							fillOpacity="0.6"
-						/>
-						</svg>
-					</button>
+function Hero({ user }: { user: User | null }) {
+	return (
+		<section className="mx-auto grid max-w-6xl items-center gap-14 px-5 pb-16 pt-14 sm:px-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] lg:pb-24 lg:pt-20">
+			<div>
+				<span
+					className="inline-flex animate-fade-in-up items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary"
+					style={delay(0)}
+				>
+					<Sparkles className="size-3.5" />
+					Любительский спорт с рейтингом
+				</span>
+				<h1
+					className="mt-5 animate-fade-in-up font-display text-[40px] font-bold leading-[1.05] tracking-tight sm:text-6xl lg:text-[64px]"
+					style={delay(60)}
+				>
+					Найди игру рядом.
+					<br />
+					<span className="text-gold-gradient">Поднимись в&nbsp;рейтинге.</span>
+				</h1>
+				<p className="mt-6 max-w-xl animate-fade-in-up text-lg leading-relaxed text-muted-foreground" style={delay(120)}>
+					AthleteLink собирает любительские матчи по футболу, баскетболу, волейболу, шахматам и теннису. Ищите игры по
+					времени и расстоянию, общайтесь с командой и зарабатывайте очки за победы.
+				</p>
+				<div className="mt-8 flex animate-fade-in-up flex-col gap-3 sm:flex-row sm:flex-wrap" style={delay(180)}>
+					{user ? (
+						<>
+							<Button asChild size="xl">
+								<Link to="/requests">
+									<Compass />
+									Найти игру
+								</Link>
+							</Button>
+							<Button asChild size="xl" variant="secondary">
+								<Link to="/requests/create">
+									<Plus />
+									Создать игру
+								</Link>
+							</Button>
+						</>
+					) : (
+						<>
+							<Button asChild size="xl">
+								<Link to="/register">
+									Начать играть
+									<ArrowRight />
+								</Link>
+							</Button>
+							<Button asChild size="xl" variant="secondary">
+								<Link to="/login">У меня есть аккаунт</Link>
+							</Button>
+						</>
+					)}
+				</div>
+				<ul className="mt-8 grid animate-fade-in-up gap-2 text-sm text-muted-foreground sm:grid-cols-1" style={delay(240)}>
+					{TRUST.map((item) => (
+						<li key={item} className="flex items-center gap-2">
+							<Check className="size-4 shrink-0 text-primary" />
+							{item}
+						</li>
+					))}
+				</ul>
+			</div>
 
-					{/* Stats */}
-					<button
-						onClick={() => navigate("/leaderboard")}
-						className="w-[46px] h-[47px] rounded-[10px] bg-white/50 flex items-center justify-center hover:bg-white/70 transition-colors"
-					>
-						<div className="w-[46px] h-[47px] rounded-[10px] bg-white/50 flex items-center justify-center relative">
-						<div className="w-[7px] h-[20px] border-[0.3px] border-black bg-[#D9D9D9] absolute left-3 top-[13px]"></div>
-						<div className="w-[7px] h-[11px] border-[0.3px] border-black bg-[#D9D9D9] absolute left-[19px] top-[22px]"></div>
-						<div className="w-[7px] h-[16px] border-[0.3px] border-black bg-[#D9D9D9] absolute left-[26px] top-[17px]"></div>
+			<HeroShowcase />
+		</section>
+	);
+}
+
+function HeroShowcase() {
+	// Иллюстрация на обложке: пример карточки игры, результата раунда, ранга и сообщения в чате
+	const sample: RequestTileData = {
+		id: "preview",
+		title: "Футбол 5×5 в Лужниках",
+		sportName: "Футбол",
+		maxPlayers: 10,
+		currentPlayers: 7,
+		eventDate: nextSaturdayEvening(),
+		addressText: "Москва, Лужнецкая наб., 24",
+		registrationOpen: true,
+		status: "PLANNED",
+	};
+	return (
+		<div aria-hidden className="relative mx-auto w-full max-w-[460px] animate-fade-in-up lg:mr-0" style={delay(200)}>
+			<div className="absolute -inset-6 rounded-[48px] bg-primary/10 blur-3xl" />
+			<div className="relative flex flex-col gap-4">
+				<div className="flex justify-end pr-2">
+					<div className={cn(FLOATING, "flex items-center gap-3 px-3.5 py-2.5")}>
+						<span className="flex size-9 items-center justify-center rounded-xl bg-success/15 text-success">
+							<Trophy className="size-4" />
+						</span>
+						<div>
+							<p className="text-xs text-muted-foreground">Раунд 2 · победа</p>
+							<p className="font-display text-lg font-bold leading-tight text-success">+24 очка</p>
 						</div>
-					</button>
-
-					{/* Notifications */}
-					<div className="w-[46px] h-[45px] rounded-[10px] bg-white/50 flex items-center justify-center">
-						<svg
-						className="w-[21px] h-[21px]"
-						viewBox="0 0 22 21"
-						fill="none"
-						xmlns="http://www.w3.org/2000/svg"
-						>
-						<path
-							d="M10.6279 5.62871V8.53921"
-							stroke="black"
-							strokeWidth="1.5"
-							strokeMiterlimit="10"
-							strokeLinecap="round"
-						/>
-						<path
-							d="M10.6457 1.74805C7.38654 1.74805 4.74729 4.35264 4.74729 7.56904V9.40449C4.74729 9.99883 4.4993 10.8903 4.18932 11.3973L3.06454 13.2502C2.37373 14.3952 2.85199 15.6712 4.12733 16.0908C8.36076 17.4805 12.9396 17.4805 17.173 16.0908C18.3687 15.6975 18.8823 14.3165 18.2358 13.2502L17.111 11.3973C16.801 10.8903 16.5531 9.99009 16.5531 9.40449V7.56904C16.5442 4.37012 13.8872 1.74805 10.6457 1.74805Z"
-							stroke="black"
-							strokeWidth="1.5"
-							strokeMiterlimit="10"
-							strokeLinecap="round"
-						/>
-						<path
-							d="M13.5772 16.4491C13.5772 18.0486 12.2487 19.3596 10.6279 19.3596C9.822 19.3596 9.07805 19.0275 8.54665 18.5031C8.01526 17.9787 7.67871 17.2445 7.67871 16.4491"
-							stroke="black"
-							strokeWidth="1.5"
-							strokeMiterlimit="10"
-						/>
-						</svg>
-					</div>
-
-					{/* Profile Picture */}
-					<button onClick={() => navigate("/profile")}>
-						<img
-						src="/placeholder_avatar.jpg"
-						alt="Profile"
-						className="w-[47px] h-[44px] rounded-[10px]"
-						/>
-					</button>
-					</div>
-				) : (
-					<>
-					<button
-						onClick={() => navigate("/requests")}
-						className="w-[46px] h-[47px] rounded-[10px] bg-white/50 flex items-center justify-center hover:bg-white/70 transition-colors"
-					>
-						<svg
-						className="w-[22px] h-[22px]"
-						viewBox="0 0 22 22"
-						fill="none"
-						xmlns="http://www.w3.org/2000/svg"
-						>
-						<path
-							d="M21.4399 18.1558L15.3026 12.0068C15.9579 10.8276 16.3026 9.50113 16.3041 8.15207C16.3041 6.53974 15.826 4.96362 14.9303 3.62302C14.0345 2.28242 12.7613 1.23755 11.2717 0.620543C9.78213 0.00353215 8.14303 -0.157906 6.56168 0.156643C4.98033 0.471193 3.52777 1.2476 2.38769 2.38769C1.2476 3.52777 0.471193 4.98033 0.156643 6.56168C-0.157906 8.14303 0.00353215 9.78213 0.620543 11.2717C1.23755 12.7613 2.28242 14.0345 3.62302 14.9303C4.96362 15.826 6.53974 16.3041 8.15207 16.3041C9.50113 16.3026 10.8276 15.9579 12.0068 15.3026L18.1558 21.4399C18.6014 21.8215 19.1745 22.0209 19.7607 21.9983C20.3469 21.9756 20.903 21.7326 21.3178 21.3178C21.7326 20.903 21.9756 20.3469 21.9983 19.7607C22.0209 19.1745 21.8215 18.6014 21.4399 18.1558ZM2.32916 8.15207C2.32916 7.00041 2.67067 5.87461 3.3105 4.91704C3.95033 3.95946 4.85974 3.21313 5.92374 2.77241C6.98774 2.33169 8.15853 2.21637 9.28806 2.44105C10.4176 2.66573 11.4551 3.22031 12.2695 4.03465C13.0838 4.849 13.6384 5.88654 13.8631 7.01608C14.0878 8.14561 13.9725 9.3164 13.5317 10.3804C13.091 11.4444 12.3447 12.3538 11.3871 12.9936C10.4295 13.6335 9.30373 13.975 8.15207 13.975C6.60774 13.975 5.12666 13.3615 4.03465 12.2695C2.94265 11.1775 2.32916 9.6964 2.32916 8.15207Z"
-							fill="black"
-							fillOpacity="0.6"
-						/>
-						</svg>
-					</button>
-					<button
-						onClick={() => navigate("/register")}
-						className="text-white text-sm md:text-base font-medium hover:opacity-80 transition-opacity capitalize"
-					>
-						Зарегистрироваться
-					</button>
-					<button
-						onClick={() => navigate("/login")}
-						className="text-white text-sm md:text-base font-medium hover:opacity-80 transition-opacity capitalize"
-					>
-						Войти
-					</button>
-					</>
-				)}
-				</nav>
-			</header>
-
-			{/* Hero Section */}
-			<section className="relative px-8 md:px-16 py-20 md:py-32 flex flex-col items-center gap-12 overflow-hidden">
-				{/* Animated Emojis */}
-				<div className="absolute left-0 top-0 w-full h-full pointer-events-none">
-				<img
-					src="/lev_biceps.png"
-					className="absolute left-[5%] top-[10%] w-[135px] h-[135px] md:w-[173px] md:h-[173px] lg:w-[215px] lg:h-[215px] opacity-50 animate-levitate-slow"
-					style={{ transform: "rotate(15deg)" }}
-				/>
-				<img
-					src="/lev_medal.png"
-					className="absolute right-[5%] top-[15%] w-[154px] h-[154px] md:w-[211px] md:h-[211px] lg:w-[264px] lg:h-[264px] opacity-50 animate-levitate"
-					style={{ transform: "rotate(15deg)" }}
-				/>
-				</div>
-
-				<div className="flex flex-col items-center gap-8 max-w-4xl z-10">
-				<h2 className="text-4xl md:text-5xl lg:text-[64px] font-bold text-white text-center leading-[110%] tracking-tight">
-					Инновационное приложение для спорта
-				</h2>
-				<p className="text-lg md:text-xl lg:text-2xl text-white/55 text-center font-medium leading-[145%] max-w-3xl">
-					Находи спортивные игры, создавай свои матчи, прокачай рейтинг и поднимайся на вершину таблицы!
-				</p>
-				</div>
-
-				<div className="flex flex-wrap items-center justify-center gap-4 z-10">
-				<button
-					onClick={scrollToFeatures}
-					className="px-4 md:px-6 py-3 bg-[#493D02] text-[#F1F1F1] rounded-xl border border-black text-base md:text-lg font-medium hover:bg-[#5a4a02] transition-colors"
-				>
-					Подробнее о проекте
-				</button>
-				<button
-					onClick={() => navigate("/requests")}
-					className="px-4 md:px-6 py-3 bg-[#493D02] text-white rounded-xl border border-black text-base md:text-lg font-medium hover:bg-[#5a4a02] transition-colors"
-				>
-					Найди мероприятие по душе прямо сейчас!
-				</button>
-				</div>
-			</section>
-
-			{/* Features Section */}
-			<section id="features" className="px-8 md:px-16 py-20 md:py-32">
-				{/* Feature 1 - Rating System */}
-				<div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-16 mb-20 md:mb-32">
-				<div className="flex-1 flex flex-col gap-12">
-					<div className="flex flex-col gap-6">
-					<h3 className="text-3xl md:text-4xl lg:text-[48px] font-bold text-white leading-[120%] tracking-tight">
-						Уникальная система рейтинга
-					</h3>
-					<p className="text-base md:text-lg text-white/55 font-medium leading-[145%]">
-						Сражайся за место лидера в своём городе! Рейтинговые таблицы и
-						ранговая система уровней не дадут тебе заскучать, а реферальная
-						программа поможет сделать быстрый старт в мире спорта! Стань
-						первым среди лучших и покажи всем свой потенциал!
-					</p>
 					</div>
 				</div>
-				<div className="flex-1 w-full">
-					<img
-					src="/prev_ranks.png"
-					className="w-full h-auto rounded-2xl"
-					/>
-				</div>
-				</div>
 
-				{/* Feature 2 - Sports Matches */}
-				<div className="flex flex-col lg:flex-row-reverse items-center gap-12 lg:gap-16 mb-20 md:mb-32">
-				<div className="flex-1 flex flex-col gap-12">
-					<div className="flex flex-col gap-6">
-					<h3 className="text-3xl md:text-4xl lg:text-[48px] font-bold text-white leading-[120%] tracking-tight">
-						Проводи матчи в любых видах спорта - от футбола до шахмат
-					</h3>
-					<p className="text-base md:text-lg text-white/55 font-medium leading-[145%]">
-						Тебя ждёт захватывающее спортивное приключение! Будь то футбол,
-						волейбол или шахматы - ты отыщешь себе спорт
-						по душе! С нашим приложением легко найти партнёров для
-						тренировок, команду для соревнований или просто друзей, с
-						которыми хочется побегать в парке, сыграть в волейбол или
-						попробовать что-то новое.
-					</p>
+				<RequestTile request={sample} distance={1200} preview className="rotate-[-1.2deg] bg-card shadow-2xl" />
+
+				<div className="flex items-start gap-3">
+					<div className={cn(FLOATING, "w-full p-3.5 sm:w-[58%]")} style={{ animationDelay: "-2.5s" }}>
+						<div className="flex items-center gap-3">
+							<RankEmblem rank="GOLD" className="size-11" />
+							<div className="min-w-0">
+								<p className="text-sm font-semibold" style={{ color: RANKS.GOLD.color }}>
+									Золото
+								</p>
+								<p className="truncate text-xs text-muted-foreground">1 240 очков · футбол</p>
+							</div>
+						</div>
+						<Progress value={48} className="mt-3 h-1.5" />
+						<p className="mt-1.5 text-[11px] text-muted-foreground">До «Алмаза» — 260 очков</p>
+					</div>
+					<div className={cn(FLOATING, "mt-6 hidden flex-1 items-start gap-2.5 p-3 sm:flex")} style={{ animationDelay: "-4s" }}>
+						<UserAvatar seed="demo-player" name="max_striker" size="sm" />
+						<div className="min-w-0">
+							<p className="truncate text-xs font-semibold">max_striker</p>
+							<p className="text-xs text-muted-foreground">Беру мяч, встречаемся у входа</p>
+						</div>
 					</div>
 				</div>
-				<div className="flex-1 w-full">
-					<img
-					src="/prev_sport.jpg"
-					className="w-full h-auto rounded-2xl"
-					/>
-				</div>
-				</div>
-
-				{/* Feature 3 - Find Friends */}
-				<div className="flex flex-col lg:flex-row items-center gap-12 lg:gap-16">
-				<div className="flex-1 flex flex-col gap-12">
-					<div className="flex flex-col gap-6">
-					<h3 className="text-3xl md:text-4xl lg:text-[48px] font-bold text-white leading-[120%] tracking-tight">
-						Находи новых друзей по интересам в твоем городе!
-					</h3>
-					<p className="text-base md:text-lg text-white/55 font-medium leading-[145%]">
-						С помощью нашего сервиса ты обязательно найдёшь себе новых
-						друзей и мейтов по спорту! Объединяйтесь в группы,
-						организовывайте митапы и соревнования, все в ваших руках!
-					</p>
-					</div>
-				</div>
-				<div className="flex-1 w-full">
-					<img
-					src="/prev_peop.jpg"
-					className="w-full h-auto rounded-2xl"
-					/>
-				</div>
-				</div>
-			</section>
-
-			{/* Quote Section */}
-			<section className="relative px-8 md:px-16 py-20 md:py-32 flex flex-col items-center gap-12 overflow-hidden">
-				<div className="absolute left-0 bottom-0 w-full h-full pointer-events-none">
-				<img
-					src="/lev_pawn.png"
-					className="absolute left-[2%] bottom-[10%] w-[154px] h-[154px] md:w-[230px] md:h-[230px] lg:w-[245px] lg:h-[245px] opacity-50"
-				/>
-				<img
-					src="/lev_basket.png"
-					className="absolute right-[2%] bottom-[10%] w-[154px] h-[154px] md:w-[230px] md:h-[230px] lg:w-[246px] lg:h-[246px] opacity-50"
-				/>
-				</div>
-
-				<div className="max-w-6xl text-center z-10">
-				<h2 className="text-2xl md:text-4xl lg:text-[48px] font-bold text-white leading-[130%] tracking-tight mb-8">
-					Ты все еще здесь? Чего же ты ждешь? Регистрируйся и преврати спорт в
-					игру!
-				</h2>
-				<p className="text-2xl md:text-4xl lg:text-[48px] font-bold text-white leading-[130%] tracking-tight">
-					"Спорт - это дар жизни. Соцсеть для спорта - способ подарить жизнь
-					как можно большему количеству людей"
-				</p>
-				</div>
-			</section>
-
-			{/* CTA Section */}
-			<section className="px-8 md:px-16 py-20 md:py-32 flex flex-col items-center gap-12">
-				<div className="flex flex-wrap items-center justify-center gap-4">
-				{user ? (
-					<button
-					onClick={() => navigate("/profile")}
-					className="w-full sm:w-auto min-w-[280px] md:min-w-[325px] h-20 px-6 bg-[#313030] text-white rounded-xl border-[1.5px] border-black shadow-[0_8px_4px_0_rgba(0,0,0,0.5)] text-xl md:text-2xl font-medium hover:bg-[#3f3f3f] transition-colors"
-					>
-					Перейти в профиль
-					</button>
-				) : (
-					<>
-					<button
-						onClick={() => navigate("/register")}
-						className="w-full sm:w-auto min-w-[280px] md:min-w-[325px] h-20 px-6 bg-[#313030] text-white rounded-xl border-[1.5px] border-black shadow-[0_8px_4px_0_rgba(0,0,0,0.5)] text-xl md:text-2xl font-medium hover:bg-[#3f3f3f] transition-colors"
-					>
-						Я новенький
-					</button>
-					<button
-						onClick={() => navigate("/login")}
-						className="w-full sm:w-auto min-w-[280px] md:min-w-[325px] h-20 px-6 bg-[#313030] text-white rounded-xl border-[1.5px] border-black shadow-[0_8px_4px_0_rgba(0,0,0,0.5)] text-xl md:text-2xl font-medium hover:bg-[#3f3f3f] transition-colors"
-					>
-						Я уже смешарик
-					</button>
-					</>
-				)}
-				</div>
-			</section>
-
-			{/* Footer */}
-			<footer className="px-8 md:px-16 py-12 flex justify-center items-center">
-				<p className="text-xl md:text-2xl font-bold text-white text-center leading-[120%] tracking-tight">
-				Copyright Team Layar, 2025.
-				</p>
-			</footer>
+			</div>
 		</div>
+	);
+}
+
+function SectionHeading({ eyebrow, title, text, className }: { eyebrow: string; title: string; text?: string; className?: string }) {
+	return (
+		<div className={cn("max-w-3xl", className)}>
+			<p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary">{eyebrow}</p>
+			<h2 className="mt-3 text-balance font-display text-3xl font-bold tracking-tight sm:text-4xl">{title}</h2>
+			{text && <p className="mt-4 text-lg text-muted-foreground">{text}</p>}
+		</div>
+	);
+}
+
+function SportsStrip() {
+	return (
+		<section aria-label="Виды спорта" className="border-y border-border/50 bg-card/40">
+			<div className="mx-auto flex max-w-6xl items-center gap-3 overflow-x-auto px-5 py-5 scrollbar-none sm:px-8 lg:justify-center">
+				{SPORTS.map((sport) => (
+					<span
+						key={sport}
+						className="inline-flex shrink-0 items-center gap-2 rounded-full border border-border bg-secondary/60 px-4 py-2 text-sm font-medium"
+					>
+						<span aria-hidden>{sportEmoji(sport)}</span>
+						{sport}
+					</span>
+				))}
+			</div>
+		</section>
+	);
+}
+
+function HowItWorks() {
+	return (
+		<section id="how" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
+			<SectionHeading eyebrow="Как это работает" title="От поиска до рейтинга — три шага" />
+			<ol className="mt-12 grid gap-4 md:grid-cols-3">
+				{STEPS.map((step, i) => (
+					<li key={step.title} className="surface relative overflow-hidden p-6">
+						<span aria-hidden className="absolute right-5 top-3 font-display text-7xl font-bold leading-none text-foreground/[0.05]">
+							{i + 1}
+						</span>
+						<span className="flex size-12 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 text-primary">
+							<step.icon className="size-6" />
+						</span>
+						<h3 className="mt-5 text-lg font-semibold">{step.title}</h3>
+						<p className="mt-2 text-muted-foreground">{step.text}</p>
+					</li>
+				))}
+			</ol>
+		</section>
+	);
+}
+
+function Ranks({ user }: { user: User | null }) {
+	return (
+		<section id="ranks" className="scroll-mt-20 border-y border-border/50 bg-card/30">
+			<div className="mx-auto grid max-w-6xl items-center gap-12 px-5 py-20 sm:px-8 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:py-28">
+				<div>
+					<SectionHeading
+						eyebrow="Рейтинг"
+						title="От Бронзы до Мастера"
+						text="В каждом виде спорта свой рейтинг. Все начинают с 1000 очков, а дальше всё решают победы, ничьи и поражения."
+					/>
+					<Button asChild variant="outline" size="lg" className="mt-8">
+						<Link to={user ? "/leaderboard" : "/register"}>
+							<Trophy />
+							{user ? "Открыть таблицу лидеров" : "Занять место в рейтинге"}
+						</Link>
+					</Button>
+				</div>
+				<ol className="grid grid-cols-4 gap-x-2 gap-y-5 sm:grid-cols-7 sm:items-end">
+					{RANK_ORDER.map((rank, i) => (
+						<li key={rank} className="flex flex-col items-center text-center">
+							<img
+								src={RANKS[rank].emblem}
+								alt=""
+								loading="lazy"
+								draggable={false}
+								className="object-contain drop-shadow-[0_10px_20px_rgba(0,0,0,0.5)] transition-transform duration-300 hover:-translate-y-1"
+								style={{ width: 48 + i * 6, height: 48 + i * 6 }}
+							/>
+							<p className="mt-2 whitespace-nowrap text-xs font-semibold" style={{ color: RANKS[rank].color }}>
+								{RANKS[rank].label}
+							</p>
+							<p className="text-[11px] text-muted-foreground">от {RANKS[rank].min.toLocaleString("ru-RU")}</p>
+						</li>
+					))}
+				</ol>
+			</div>
+		</section>
+	);
+}
+
+function Features() {
+	return (
+		<section id="features" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-20 sm:px-8 lg:py-28">
+			<SectionHeading eyebrow="Возможности" title="Всё, чтобы просто выйти и сыграть" />
+			<div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+				{FEATURES.map((feature) => (
+					<div key={feature.title} className="surface surface-interactive p-6">
+						<feature.icon className="size-6 text-primary" />
+						<h3 className="mt-4 font-semibold">{feature.title}</h3>
+						<p className="mt-1.5 text-sm text-muted-foreground">{feature.text}</p>
+					</div>
+				))}
+			</div>
+		</section>
+	);
+}
+
+function FinalCta({ user }: { user: User | null }) {
+	return (
+		<section className="mx-auto max-w-6xl px-5 pb-20 sm:px-8">
+			<div className="surface gold-glow relative overflow-hidden px-6 py-12 text-center sm:px-12">
+				<div aria-hidden className="pointer-events-none absolute inset-0 bg-grid opacity-60" />
+				<div aria-hidden className="pointer-events-none absolute -top-24 left-1/2 h-56 w-[520px] -translate-x-1/2 rounded-full bg-primary/20 blur-[90px]" />
+				<div className="relative">
+					<CalendarClock className="mx-auto size-9 text-primary" />
+					<h2 className="mt-4 font-display text-3xl font-bold tracking-tight sm:text-4xl">Готовы к первой игре?</h2>
+					<p className="mx-auto mt-3 max-w-lg text-muted-foreground">
+						{user
+							? "Загляните в ленту — возможно, рядом уже собирают команду."
+							: "Регистрация займёт пару минут, а первая игра может случиться уже сегодня."}
+					</p>
+					<div className="mt-8 flex flex-wrap justify-center gap-3">
+						<Button asChild size="lg">
+							<Link to={user ? "/requests" : "/register"}>
+								{user ? "Найти игру" : "Создать аккаунт"}
+								<ArrowRight />
+							</Link>
+						</Button>
+					</div>
+				</div>
+			</div>
+		</section>
 	);
 }
